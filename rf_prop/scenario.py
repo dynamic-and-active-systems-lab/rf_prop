@@ -15,6 +15,8 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
+import os
+
 import yaml
 
 from .types import CLUTTER_CLASSES, ClutterSpec, GeoPoint, GroundConstants
@@ -26,6 +28,17 @@ ELEVATION_TYPES = ("copernicus_glo30", "file")
 # Datum of 1988. The terrain module converts each to EGM2008; add a datum here only with that.
 VERTICAL_DATUMS = ("egm2008", "odn", "nzvd2016", "navd88")
 SURFACE_KINDS = ("surface", "bare_earth")  # surface models include trees and buildings
+
+
+DATA_DIR_ENV = "UAVRT_SIM_DATA"
+
+
+def data_dir() -> Path:
+    """Where large site data lives (downloaded tiles, lidar files): $UAVRT_SIM_DATA, else ~/uavrt_sim_data.
+
+    Outside the repository on purpose, so every checkout and worktree shares one copy.
+    """
+    return Path(os.environ.get(DATA_DIR_ENV) or Path.home() / "uavrt_sim_data").expanduser().resolve()
 
 
 class ScenarioError(ValueError):
@@ -45,9 +58,10 @@ class ElevationSource:
     """One elevation dataset available at a site.
 
     name: short label, unique within the site, used to pick sources in a scenario.
-    type: one of ELEVATION_TYPES. "copernicus_glo30" is downloaded on demand; "file" is a local
-        GeoTIFF (for example a national lidar model), in any map projection.
-    path: the file, for type "file"; None otherwise.
+    type: one of ELEVATION_TYPES. "copernicus_glo30" is downloaded on demand; "file" is one or
+        more local GeoTIFFs (for example a national lidar model's tiles), in any map projection.
+    path: for type "file", a file or a glob pattern such as ".../ea_lidar_dtm_1m/*.tif"; a
+        relative path in the site file is taken from the site's data folder. None otherwise.
     vertical_datum: one of VERTICAL_DATUMS. Heights are converted to EGM2008 when read.
     surface: one of SURFACE_KINDS. A "surface" model reports treetops in forest.
     """
@@ -63,10 +77,13 @@ class ElevationSource:
 class SiteSpec:
     """One site: the area, the elevation data available for it, its ground and its clutter.
 
-    folder is the directory holding the site file; downloaded elevation tiles are cached in
-    folder/dem/. elevation_sources lists every dataset the site offers; default_elevation is the
-    priority order used when a scenario does not choose. Exactly one of ground_type and ground is
-    set.
+    folder is the directory holding the site file. data_folder is where the site's large files
+    live, data_dir()/<name>: lidar files and cached downloads, shared by every checkout.
+    elevation_sources lists every dataset the site offers; default_elevation is the priority
+    order used when a scenario does not choose. Exactly one of ground_type and ground is set.
+    refractivity_lapse_n_units_per_km and sea_level_refractivity_n_units are the median
+    refractivity values from the ITU-R P.1812 maps at the site (dN and N0), or None to use the
+    ITU's global reference values.
     """
 
     name: str
@@ -78,6 +95,9 @@ class SiteSpec:
     ground_type: str | None
     ground: GroundConstants | None
     clutter: ClutterSpec | None
+    data_folder: Path | None = None
+    refractivity_lapse_n_units_per_km: float | None = None
+    sea_level_refractivity_n_units: float | None = None
 
 
 @dataclass(frozen=True)
@@ -213,9 +233,10 @@ def load_site(path: str | Path) -> SiteSpec:
         _read_yaml(path),
         str(path),
         ("name", "reference", "bounds", "elevation_sources", "default_elevation"),
-        ("ground_type", "ground", "clutter"),
+        ("ground_type", "ground", "clutter", "refractivity"),
     )
     w = str(path)
+    data_folder = data_dir() / str(d["name"])
     ref = _take(d["reference"], f"{w}.reference", ("lat_deg", "lon_deg"))
     b = _take(d["bounds"], f"{w}.bounds", ("south_deg", "north_deg", "west_deg", "east_deg"))
     bounds = Bounds(*(_num(b, k, f"{w}.bounds") for k in ("south_deg", "north_deg", "west_deg", "east_deg")))
@@ -235,7 +256,7 @@ def load_site(path: str | Path) -> SiteSpec:
             raise ScenarioError(f"{where}.surface: {e['surface']!r} is not one of {SURFACE_KINDS}")
         if (e["type"] == "file") != ("path" in e):
             raise ScenarioError(f"{where}: type 'file' needs a path, and only type 'file' takes one")
-        src_path = (path.parent / e["path"]).resolve() if "path" in e else None
+        src_path = (data_folder / os.path.expanduser(str(e["path"]))) if "path" in e else None
         sources.append(ElevationSource(str(e["name"]), e["type"], src_path, e["vertical_datum"], e["surface"]))
     names = [e.name for e in sources]
     if len(set(names)) != len(names):
@@ -247,6 +268,11 @@ def load_site(path: str | Path) -> SiteSpec:
     if "ground" in d:
         g = _take(d["ground"], f"{w}.ground", ("relative_permittivity", "conductivity_s_per_m"))
         ground = GroundConstants(_num(g, "relative_permittivity", f"{w}.ground"), _num(g, "conductivity_s_per_m", f"{w}.ground"))
+    lapse = n0 = None
+    if "refractivity" in d:
+        rf = _take(d["refractivity"], f"{w}.refractivity", ("lapse_n_units_per_km", "sea_level_n_units"))
+        lapse = _num(rf, "lapse_n_units_per_km", f"{w}.refractivity")
+        n0 = _num(rf, "sea_level_n_units", f"{w}.refractivity")
     return SiteSpec(
         name=str(d["name"]),
         folder=path.parent,
@@ -257,6 +283,9 @@ def load_site(path: str | Path) -> SiteSpec:
         ground_type=d.get("ground_type"),
         ground=ground,
         clutter=_clutter(d.get("clutter"), f"{w}.clutter"),
+        data_folder=data_folder,
+        refractivity_lapse_n_units_per_km=lapse,
+        sea_level_refractivity_n_units=n0,
     )
 
 
