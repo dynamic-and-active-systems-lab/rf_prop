@@ -474,3 +474,200 @@ def test_radio_climatic_zone_does_not_matter_at_median_time():
         dataclasses.replace(inputs, zone=(3,) * len(inputs.d), dct=1.0, dcr=1.0)
     ).basic_loss_db
     assert coastal == pytest.approx(inland, abs=1e-9)
+
+
+# --- Site refractivity (task w1-3b) ------------------------------------------------------------
+
+# Median refractivity at Ponui from the ITU-R P.1812 maps, as in sites/ponui/site.yaml.
+PONUI_DN = 43.3
+PONUI_N0 = 333.7
+
+# Losses from terrain_loss before the refractivity arguments existed (commit 8222e1e on main,
+# computed 2026-12-06 with Py1812 8.0 at commit 6c9061d). Calls without refractivity must still
+# give these.
+LOSSES_BEFORE_W1_3B = [
+    (dict(profile="hilly", f=150e6, htx=1.0, hrx=60.0, pol="vertical"), 108.39849795333271),
+    (dict(profile="hilly_forest", f=150e6, htx=1.0, hrx=30.0, pol="horizontal"), 123.74953762564273),
+    (dict(profile="flat", f=150e6, htx=1.0, hrx=50.0, pol="vertical"), 84.42276104395901),
+    (dict(profile="hilly", f=433e6, htx=2.0, hrx=5.0, pol="vertical", time_pct=1.0), 123.57332797609688),
+]
+
+
+def _regression_call(case: dict, **refractivity) -> tm.TerrainLossResult:
+    profile = {
+        "hilly": hilly_profile,
+        "hilly_forest": lambda: hilly_profile(clutter_class=["forest"] * 101),
+        "flat": lambda: flat_profile(1000.0),
+    }[case["profile"]]()
+    return tm.terrain_loss(
+        profile, case["f"], case["htx"], case["hrx"], case["pol"], 50.0, case.get("time_pct", 50.0),
+        **refractivity,
+    )
+
+
+@pytest.mark.parametrize("case,expected_db", LOSSES_BEFORE_W1_3B)
+def test_no_refractivity_given_leaves_results_unchanged(case, expected_db):
+    """Without refractivity, and with both arguments None, the loss is what it was before them."""
+    default = _regression_call(case)
+    explicit_none = _regression_call(
+        case, refractivity_lapse_n_units_per_km=None, sea_level_refractivity_n_units=None
+    )
+    assert default.basic_loss_db == pytest.approx(expected_db, abs=1e-9)
+    assert explicit_none.basic_loss_db == default.basic_loss_db
+    assert (default.notes["inputs"]["DN"], default.notes["inputs"]["N0"]) == (tm.REFERENCE_DN, tm.REFERENCE_N0)
+    assert default.notes["refractivity_source"].startswith("ITU-R P.453-14")
+
+
+def _spy_on_bt_loss(monkeypatch) -> list[dict]:
+    """Record the keyword arguments of every call to Py1812's bt_loss."""
+    p1812 = tm._p1812_module()
+    real = p1812.bt_loss
+    calls: list[dict] = []
+
+    def spy(*args, **kwargs):
+        calls.append(kwargs)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(p1812, "bt_loss", spy)
+    return calls
+
+
+def test_ponui_refractivity_reaches_py1812_and_notes(monkeypatch):
+    calls = _spy_on_bt_loss(monkeypatch)
+    result = tm.terrain_loss(
+        hilly_profile(), FREQ_HZ, 1.0, 60.0, "vertical",
+        refractivity_lapse_n_units_per_km=PONUI_DN, sea_level_refractivity_n_units=PONUI_N0,
+    )
+    assert len(calls) == 1
+    assert calls[0]["DN"] == PONUI_DN and calls[0]["N0"] == PONUI_N0
+    assert (result.notes["inputs"]["DN"], result.notes["inputs"]["N0"]) == (PONUI_DN, PONUI_N0)
+    assert result.notes["refractivity"] == {
+        "refractivity_lapse_n_units_per_km": PONUI_DN,
+        "refractivity_lapse_source": "given by caller",
+        "sea_level_refractivity_n_units": PONUI_N0,
+        "sea_level_refractivity_source": "given by caller",
+    }
+    assert result.notes["refractivity_source"] == "given by caller"
+    # Py1812's own log records the values it used.
+    assert result.notes["reference_log"]["DN"] == pytest.approx(PONUI_DN, abs=1e-6)
+    assert result.notes["reference_log"]["N0"] == pytest.approx(PONUI_N0, abs=1e-6)
+
+
+@pytest.mark.parametrize("given", ["refractivity_lapse_n_units_per_km", "sea_level_refractivity_n_units"])
+def test_one_refractivity_value_given_keeps_reference_for_the_other(monkeypatch, given):
+    calls = _spy_on_bt_loss(monkeypatch)
+    value = {"refractivity_lapse_n_units_per_km": PONUI_DN, "sea_level_refractivity_n_units": PONUI_N0}[given]
+    result = tm.terrain_loss(hilly_profile(), FREQ_HZ, 1.0, 60.0, "vertical", **{given: value})
+    if given == "refractivity_lapse_n_units_per_km":
+        assert (calls[0]["DN"], calls[0]["N0"]) == (PONUI_DN, tm.REFERENCE_N0)
+        assert result.notes["refractivity"]["refractivity_lapse_source"] == "given by caller"
+        assert result.notes["refractivity"]["sea_level_refractivity_source"].startswith("ITU-R P.453-14")
+        assert result.notes["refractivity_source"].startswith("dN given by caller; N0 ITU-R P.453-14")
+    else:
+        assert (calls[0]["DN"], calls[0]["N0"]) == (tm.REFERENCE_DN, PONUI_N0)
+        assert result.notes["refractivity"]["refractivity_lapse_source"].startswith("ITU-R P.453-14")
+        assert result.notes["refractivity"]["sea_level_refractivity_source"] == "given by caller"
+        assert result.notes["refractivity_source"].startswith("dN ITU-R P.453-14")
+
+
+def test_refractivity_is_used_by_the_reference():
+    """The given values are used, not just recorded. dN sets the median effective Earth radius,
+    ae = 6371 * 157 / (157 - dN) km (P.1812-8 equations (6) and (7a)), and N0 enters only the
+    troposcatter loss Lbs, which falls as N0 rises (P.1812-8 Annex 1 section 4.4)."""
+    reference = tm.terrain_loss(hilly_profile(), FREQ_HZ, 1.0, 5.0, "vertical")
+    ponui = tm.terrain_loss(
+        hilly_profile(), FREQ_HZ, 1.0, 5.0, "vertical",
+        refractivity_lapse_n_units_per_km=PONUI_DN, sea_level_refractivity_n_units=PONUI_N0,
+    )
+    for result, dn in ((reference, tm.REFERENCE_DN), (ponui, PONUI_DN)):
+        # Py1812's log keeps 10 significant figures.
+        assert result.notes["reference_log"]["ae (km)"] == pytest.approx(6371 * 157 / (157 - dn), rel=1e-9)
+    assert ponui.notes["reference_log"]["Lbs (dB)"] < reference.notes["reference_log"]["Lbs (dB)"] - 2.0
+    assert ponui.basic_loss_db != reference.basic_loss_db
+
+
+INLAND_VALIDATION_CASES = [
+    c for c in VALIDATION_CASES
+    if set(read_itu_profile(PROFILE_DIR / c.values[0])["zone"].tolist()) == {tm.INLAND_ZONE}
+]
+
+
+@pytest.mark.reference
+def test_inland_validation_examples_counted():
+    # 15 of the 19 ITU profiles (51 of the 63 rows) are inland only.
+    assert len(INLAND_VALIDATION_CASES) == 51
+
+
+@pytest.mark.reference
+@pytest.mark.parametrize("profile_name,k", INLAND_VALIDATION_CASES)
+def test_inland_itu_validation_example_through_terrain_loss(profile_name, k):
+    """The ITU's inland-only examples need nothing but their own refractivity beyond what
+    terrain_loss already does, so they run through terrain_loss itself, unaltered, and match the
+    ITU's published basic transmission loss."""
+    parsed = read_itu_profile(PROFILE_DIR / profile_name)
+    m = parsed["measurements"][k]
+    polarization = {1: "horizontal", 2: "vertical"}[m["pol"]]
+    result = tm.terrain_loss(
+        profile_from_itu(parsed), m["f_mhz"] * 1e6, m["htx_m"], m["hrx_m"], polarization, 50.0,
+        m["time_pct"],
+        refractivity_lapse_n_units_per_km=parsed["dn"], sea_level_refractivity_n_units=parsed["n0"],
+    )
+    assert (result.notes["inputs"]["DN"], result.notes["inputs"]["N0"]) == (parsed["dn"], parsed["n0"])
+    assert result.basic_loss_db == pytest.approx(m["lb_db"], abs=ITU_TOLERANCE_DB)
+
+
+@pytest.mark.parametrize(
+    "name,value",
+    [
+        ("refractivity_lapse_n_units_per_km", 24.5),
+        ("refractivity_lapse_n_units_per_km", 79.9),
+        ("sea_level_refractivity_n_units", 294.2),
+        ("sea_level_refractivity_n_units", 389.2),
+        # Flagstaff, from the w1-3 report: the lowest of the three sites' dN.
+        ("refractivity_lapse_n_units_per_km", 29.7),
+    ],
+)
+def test_refractivity_at_the_map_limits_is_accepted(name, value):
+    result = tm.terrain_loss(hilly_profile(), FREQ_HZ, 1.0, 60.0, "vertical", **{name: value})
+    assert np.isfinite(result.basic_loss_db)
+    assert value in (result.notes["inputs"]["DN"], result.notes["inputs"]["N0"])
+
+
+@pytest.mark.parametrize(
+    "name,value",
+    [
+        ("refractivity_lapse_n_units_per_km", 24.4),
+        ("refractivity_lapse_n_units_per_km", 80.0),
+        ("refractivity_lapse_n_units_per_km", -40.1),  # sign error: dN is positive in P.1812
+        ("refractivity_lapse_n_units_per_km", 333.7),  # N0 passed as dN
+        ("refractivity_lapse_n_units_per_km", math.nan),
+        ("sea_level_refractivity_n_units", 294.1),
+        ("sea_level_refractivity_n_units", 389.3),
+        ("sea_level_refractivity_n_units", 43.3),  # dN passed as N0
+        ("sea_level_refractivity_n_units", math.inf),
+        ("sea_level_refractivity_n_units", "333.7"),
+    ],
+)
+def test_refractivity_outside_the_maps_raises(name, value):
+    """The ITU maps hold dN 24.579 to 79.898 N-units/km and N0 294.251 to 389.136 N-units
+    (P.1812-8 Annex 1 section 3.5, files DN50.txt and N050.txt); the wrapper accepts those
+    rounded outward to 0.1 and raises ValueError naming the argument otherwise."""
+    with pytest.raises(ValueError, match=name):
+        tm.terrain_loss(hilly_profile(), FREQ_HZ, 1.0, 60.0, "vertical", **{name: value})
+    with pytest.raises(ValueError, match=name):
+        tm.p1812_inputs(hilly_profile(), FREQ_HZ, 1.0, 60.0, "vertical", **{name: value})
+
+
+def test_map_limits_contain_the_ponui_and_cumbria_site_files():
+    """The site files' values (sites/*/site.yaml) are inside the accepted range."""
+    from uavrt_sim.models import scenario
+
+    sites_dir = Path(__file__).parent.parent / "sites"
+    for name in ("ponui", "cumbria-ambleside"):
+        site = scenario.load_site(sites_dir / name / "site.yaml")
+        assert site.refractivity_lapse_n_units_per_km is not None
+        tm.p1812_inputs(
+            hilly_profile(), FREQ_HZ, 1.0, 60.0, "vertical",
+            refractivity_lapse_n_units_per_km=site.refractivity_lapse_n_units_per_km,
+            sea_level_refractivity_n_units=site.sea_level_refractivity_n_units,
+        )

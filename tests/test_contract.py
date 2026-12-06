@@ -35,7 +35,8 @@ CONTRACT = {
     terrain_model: {
         "terrain_loss": [
             "profile", "frequency_hz", "tx_height_agl_m", "rx_height_agl_m", "polarization",
-            "location_pct", "time_pct", "model",
+            "location_pct", "time_pct", "model", "refractivity_lapse_n_units_per_km",
+            "sea_level_refractivity_n_units",
         ],
     },
     antenna: {
