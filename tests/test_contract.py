@@ -83,5 +83,18 @@ def test_link_class():
     assert list(inspect.signature(link.Link.received_power).parameters) == ["self", "tag", "drone", "attitude"]
 
 
+def test_cli_dispatches_known_commands():
+    from uavrt_sim import cli
+
+    assert set(cli.COMMANDS) == {"prefetch", "volume", "section", "export", "view", "figures"}
+    assert cli.main([]) == 0
+
+
+def test_signal_file_layout_names():
+    from uavrt_sim.io import signal_files as sf
+
+    assert sf.VOLUME_SCHEMA == "signal_volume/1" and sf.SECTION_SCHEMA == "signal_section/1"
+
+
 def test_ground_types_unchanged():
     assert tworay.GROUND_TYPES == ("sea_water", "fresh_water", "wet_ground", "medium_dry_ground", "very_dry_ground")
