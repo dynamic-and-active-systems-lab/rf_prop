@@ -1,0 +1,31 @@
+# source: ITU-R P.527-6 (09/2021), figures named in the figure column, read by eye on 2026-12-06. See SOURCE.md.
+# quantity: eps_real and eps_imag are the real part and the magnitude of the imaginary part of the complex relative permittivity; emissivity is at normal incidence.
+# read_uncertainty is the half-width this task allowed for reading the curve by eye.
+figure,material,frequency_ghz,quantity,value,read_uncertainty
+2,pure_water_20C,0.1,eps_real,80.0,1.0
+2,sea_water_20C_35ppt,0.1,eps_real,71.7,1.0
+2,pure_water_20C,1.0,eps_imag,4.4,1.0
+2,sea_water_20C_35ppt,1.0,eps_imag,90.0,3.0
+2,pure_water_20C,10.0,eps_real,60.5,2.0
+2,sea_water_20C_35ppt,10.0,eps_real,59.0,2.0
+2,pure_water_20C,100.0,eps_real,7.5,1.0
+14,silty_loam_mv0.5_23C,0.1,eps_real,29.4,0.3
+14,silty_loam_mv0.5_23C,0.1,eps_imag,7.8,0.3
+14,silty_loam_mv0.5_23C,1.0,eps_real,30.3,0.3
+14,silty_loam_mv0.5_23C,1.0,eps_imag,3.1,0.3
+14,silty_loam_mv0.5_23C,10.0,eps_real,26.3,0.5
+14,silty_loam_mv0.5_23C,10.0,eps_imag,9.7,0.3
+16,silty_loam_mv0.07_23C,0.1,eps_real,3.75,0.1
+16,silty_loam_mv0.07_23C,0.1,eps_imag,1.8,0.1
+16,silty_loam_mv0.07_23C,1.0,eps_real,4.3,0.1
+16,silty_loam_mv0.07_23C,1.0,eps_imag,0.48,0.05
+16,silty_loam_mv0.07_23C,10.0,eps_real,4.7,0.1
+16,silty_loam_mv0.07_23C,10.0,eps_imag,0.4,0.05
+21,sea_water_20C_35ppt,0.1,emissivity,0.095,0.01
+21,sea_water_20C_35ppt,1.0,emissivity,0.285,0.01
+21,sea_water_20C_35ppt,10.0,emissivity,0.375,0.01
+21,sea_water_20C_35ppt,100.0,emissivity,0.59,0.03
+22,silty_clay_mv0.5_23C,0.1,emissivity,0.57,0.01
+22,silty_clay_mv0.5_23C,1.0,emissivity,0.55,0.01
+22,silty_clay_mv0.5_23C,10.0,emissivity,0.545,0.01
+22,silty_clay_mv0.5_23C,100.0,emissivity,0.78,0.01
