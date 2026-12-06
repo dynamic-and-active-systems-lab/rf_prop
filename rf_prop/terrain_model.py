@@ -53,14 +53,33 @@ PY1812_MIN_POINTS = 5
 # --- Refractivity ---------------------------------------------------------------------------------
 # P.1812 wants dN, the average refractivity lapse rate through the lowest 1 km (N-units/km), and
 # N0, the sea-level surface refractivity (N-units), at the path center (P.1812-8 Annex 1 section
-# 3.4). The Recommendation takes both from its digital maps DN50.txt and N050.txt, which the ITU
-# forbids redistributing, and the interface contract has no per-site value yet. Until it does,
-# this module uses the global reference atmosphere of ITU-R P.453-14 section 2.1, equation (11):
-# N(h) = N0 exp(-h / h0) with N0 = 315 N-units and h0 = 7.35 km. The lapse rate over the lowest
-# kilometer is then N(0) - N(1 km) = 315 (1 - exp(-1 / 7.35)) = 40.1 N-units/km.
+# 3.5). The Recommendation takes both from its digital maps DN50.txt and N050.txt, which the ITU
+# forbids redistributing, so a site file carries its own median values, looked up once from the
+# maps (docs/INTERFACES.md section 7), and the caller passes them to terrain_loss. Where a value
+# is not given, this module uses the global reference atmosphere of ITU-R P.453-14 section 2.1,
+# equation (11): N(h) = N0 exp(-h / h0) with N0 = 315 N-units and h0 = 7.35 km. The lapse rate over
+# the lowest kilometer is then N(0) - N(1 km) = 315 (1 - exp(-1 / 7.35)) = 40.1 N-units/km.
 REFERENCE_N0 = 315.0
 REFERENCE_SCALE_HEIGHT_KM = 7.35
 REFERENCE_DN = REFERENCE_N0 * (1.0 - math.exp(-1.0 / REFERENCE_SCALE_HEIGHT_KM))
+
+# Range of the values the ITU maps contain. P.1812-8 Annex 1 section 3.5 and Table 4 name the maps
+# DN50.txt and N050.txt (1.5 degree grid, whole globe) and read a site's value by bilinear
+# interpolation between the four nearest grid points (ITU-R P.1144), so no value read from the
+# maps lies outside the grid's extremes. The extremes of the grid, in the Recommendation's own zip
+# R-REC-P.1812-8-202509-I!!ZIP-E.zip: dN 24.579 to 79.898 N-units/km, N0 294.251 to 389.136
+# N-units (read from DN50.TXT and N050.TXT with numpy.loadtxt, 2026-12-06; zip SHA-256
+# d3a51f29...8c5686). The zip's ReadMe.doc (Tables 1 and 2, "Extreme value", WRPM map) gives
+# dN 24.6 to 79.9 and N0 295 to 389, which agree except that its N0 minimum is 0.7 above the
+# grid's; the grid is what Py1812 interpolates, so it sets the limits. The limits below are the
+# grid's extremes rounded outward to 0.1 N-unit, the precision of the site files.
+MAP_REFRACTIVITY_LAPSE_MIN_N_UNITS_PER_KM = 24.5
+MAP_REFRACTIVITY_LAPSE_MAX_N_UNITS_PER_KM = 79.9
+MAP_SEA_LEVEL_REFRACTIVITY_MIN_N_UNITS = 294.2
+MAP_SEA_LEVEL_REFRACTIVITY_MAX_N_UNITS = 389.2
+
+_REFERENCE_ATMOSPHERE = "ITU-R P.453-14 reference atmosphere (N0 = 315, h0 = 7.35 km)"
+_GIVEN_BY_CALLER = "given by caller"
 
 # Radio-climatic zone 4 is "inland" (P.1812-8 Annex 1 section 3.6, Table 3). TerrainProfile does
 # not carry the zone, and "sea" in P.1812 means a water body at least 100 km across, so every
@@ -130,6 +149,8 @@ def terrain_loss(
     location_pct: float = 50.0,
     time_pct: float = 50.0,
     model: TerrainModelName = "p1812",
+    refractivity_lapse_n_units_per_km: float | None = None,
+    sea_level_refractivity_n_units: float | None = None,
 ) -> TerrainLossResult:
     """Basic transmission loss over one terrain profile, between isotropic antennas.
 
@@ -143,10 +164,17 @@ def terrain_loss(
     section 9, gap 1), a time percentage outside 1 to 50, and a profile with fewer than 5
     points. Each raises ValueError naming the argument.
 
+    refractivity_lapse_n_units_per_km (dN) and sea_level_refractivity_n_units (N0) are the
+    site's median values from the ITU-R P.1812 maps (SiteSpec carries them). Each that is None
+    takes the ITU-R P.453-14 reference value instead (dN 40.1, N0 315), independently of the
+    other. A value outside the range the maps contain (dN 24.5 to 79.9 N-units/km, N0 294.2 to
+    389.2 N-units) raises ValueError naming the argument.
+
     notes holds "inputs" (exactly what was passed to Py1812, after unit conversion),
     "reference_log" (every intermediate quantity Py1812 reports, keyed by its name in P.1812-8,
     such as "Lbfs" for free-space loss or "Ld50" for median diffraction loss), "validity_problems"
-    (why in_validity_range is False, empty otherwise), "implementation" and "refractivity_source".
+    (why in_validity_range is False, empty otherwise), "implementation", "refractivity" (the dN
+    and N0 used and where each came from) and "refractivity_source" (the same in one line).
     """
     if model == "itm":
         raise NotImplementedError(
@@ -158,9 +186,23 @@ def terrain_loss(
         raise ValueError(f"model must be 'p1812' or 'itm', got {model!r}")
 
     inputs, problems = p1812_inputs(
-        profile, frequency_hz, tx_height_agl_m, rx_height_agl_m, polarization, location_pct, time_pct
+        profile,
+        frequency_hz,
+        tx_height_agl_m,
+        rx_height_agl_m,
+        polarization,
+        location_pct,
+        time_pct,
+        refractivity_lapse_n_units_per_km,
+        sea_level_refractivity_n_units,
     )
-    return run_p1812(inputs, problems)
+    refractivity = _refractivity_note(
+        inputs.DN,
+        inputs.N0,
+        lapse_given=refractivity_lapse_n_units_per_km is not None,
+        sea_level_given=sea_level_refractivity_n_units is not None,
+    )
+    return run_p1812(inputs, problems, refractivity)
 
 
 def p1812_inputs(
@@ -171,10 +213,13 @@ def p1812_inputs(
     polarization: Polarization,
     location_pct: float = 50.0,
     time_pct: float = 50.0,
+    refractivity_lapse_n_units_per_km: float | None = None,
+    sea_level_refractivity_n_units: float | None = None,
 ) -> tuple[P1812Inputs, list[str]]:
     """Convert terrain_loss arguments into Py1812's inputs. Returns (inputs, validity problems).
 
-    Raises ValueError for impossible inputs and for inputs the reference code refuses.
+    Raises ValueError for impossible inputs, for inputs the reference code refuses, and for
+    refractivity outside the range of the ITU maps.
     """
     distance_m = np.asarray(profile.distance_m, dtype=float)
     ground_amsl_m = np.asarray(profile.ground_amsl_m, dtype=float)
@@ -194,6 +239,22 @@ def p1812_inputs(
         raise ValueError(f"location_pct must be between 0 and 100 exclusive, got {location_pct}")
     if polarization not in _POLARIZATION_CODE:
         raise ValueError(f"polarization must be 'vertical' or 'horizontal', got {polarization!r}")
+
+    # Refractivity: the site's map values where given, else the reference atmosphere.
+    dn = _map_refractivity(
+        "refractivity_lapse_n_units_per_km",
+        refractivity_lapse_n_units_per_km,
+        REFERENCE_DN,
+        MAP_REFRACTIVITY_LAPSE_MIN_N_UNITS_PER_KM,
+        MAP_REFRACTIVITY_LAPSE_MAX_N_UNITS_PER_KM,
+    )
+    n0 = _map_refractivity(
+        "sea_level_refractivity_n_units",
+        sea_level_refractivity_n_units,
+        REFERENCE_N0,
+        MAP_SEA_LEVEL_REFRACTIVITY_MIN_N_UNITS,
+        MAP_SEA_LEVEL_REFRACTIVITY_MAX_N_UNITS,
+    )
 
     # Possible inputs that Py1812 (and the ITU's MATLAB reference) refuse with an error.
     for name, value in (("tx_height_agl_m", tx_height_agl_m), ("rx_height_agl_m", rx_height_agl_m)):
@@ -262,19 +323,25 @@ def p1812_inputs(
         lam_r=float(profile.lon_deg[-1]),
         pL=float(location_pct),
         sigmaL=float(sigma_l_db),
-        DN=REFERENCE_DN,
-        N0=REFERENCE_N0,
+        DN=dn,
+        N0=n0,
         dct=DEFAULT_COAST_DISTANCE_KM,
         dcr=DEFAULT_COAST_DISTANCE_KM,
     )
     return inputs, problems
 
 
-def run_p1812(inputs: P1812Inputs, validity_problems: list[str] | None = None) -> TerrainLossResult:
+def run_p1812(
+    inputs: P1812Inputs,
+    validity_problems: list[str] | None = None,
+    refractivity: dict[str, Any] | None = None,
+) -> TerrainLossResult:
     """Call Py1812.P1812.bt_loss with these inputs and package the result.
 
     Separate from terrain_loss so the reference tests can run the ITU's validation examples,
-    which carry their own refractivity and radio-climatic zones, through the same call.
+    which carry their own radio-climatic zones, through the same call. refractivity is the
+    notes entry terrain_loss builds; without it, a dN or N0 equal to the reference value is
+    reported as the reference and any other value as given by the caller.
     """
     p1812 = _p1812_module()
     problems = list(validity_problems or [])
@@ -315,18 +382,58 @@ def run_p1812(inputs: P1812Inputs, validity_problems: list[str] | None = None) -
         "reference_log": _parse_reference_log(log.getvalue()),
         "validity_problems": problems,
         "reference_messages": messages,
-        "refractivity_source": (
-            "ITU-R P.453-14 reference atmosphere (N0 = 315, h0 = 7.35 km)"
-            if (inputs.DN, inputs.N0) == (REFERENCE_DN, REFERENCE_N0)
-            else "given by caller"
-        ),
     }
+    if refractivity is None:
+        refractivity = _refractivity_note(
+            inputs.DN,
+            inputs.N0,
+            lapse_given=inputs.DN != REFERENCE_DN,
+            sea_level_given=inputs.N0 != REFERENCE_N0,
+        )
+    notes["refractivity"] = refractivity
+    notes["refractivity_source"] = _refractivity_summary(refractivity)
     return TerrainLossResult(
         basic_loss_db=float(lb_db),
         model="p1812",
         in_validity_range=not problems,
         notes=notes,
     )
+
+
+def _map_refractivity(name: str, value: float | None, reference: float, low: float, high: float) -> float:
+    """The value to pass to Py1812: the reference where value is None, else value, checked against
+    the range of the ITU maps (see MAP_REFRACTIVITY_LAPSE_MIN_N_UNITS_PER_KM)."""
+    if value is None:
+        return reference
+    if isinstance(value, bool) or not isinstance(value, (int, float, np.integer, np.floating)):
+        raise ValueError(f"{name} must be a number or None, got {value!r}")
+    value = float(value)
+    if not (low <= value <= high):
+        raise ValueError(
+            f"{name} = {value} is outside {low} to {high}, the range of the ITU-R P.1812-8 "
+            "refractivity maps (DN50.txt and N050.txt, Annex 1 section 3.5). Site values come "
+            "from those maps; check the site file."
+        )
+    return value
+
+
+def _refractivity_note(dn: float, n0: float, lapse_given: bool, sea_level_given: bool) -> dict[str, Any]:
+    """The notes entry recording the refractivity passed to Py1812 and where each value came from."""
+    return {
+        "refractivity_lapse_n_units_per_km": dn,
+        "refractivity_lapse_source": _GIVEN_BY_CALLER if lapse_given else _REFERENCE_ATMOSPHERE,
+        "sea_level_refractivity_n_units": n0,
+        "sea_level_refractivity_source": _GIVEN_BY_CALLER if sea_level_given else _REFERENCE_ATMOSPHERE,
+    }
+
+
+def _refractivity_summary(refractivity: dict[str, Any]) -> str:
+    """One line for notes["refractivity_source"]."""
+    lapse = refractivity["refractivity_lapse_source"]
+    sea_level = refractivity["sea_level_refractivity_source"]
+    if lapse == sea_level:
+        return lapse
+    return f"dN {lapse}; N0 {sea_level}"
 
 
 def _clutter_heights_m(profile: TerrainProfile) -> np.ndarray:
