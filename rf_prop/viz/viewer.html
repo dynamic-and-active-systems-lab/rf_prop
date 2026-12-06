@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- This page is self-contained. The policy below forbids every network request, so a field
+     laptop with no internet shows exactly what an office desktop shows. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; worker-src blob:">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="generator" content="uavrt_sim viewer (task w2-3)">
+<title>{{TITLE}}</title>
+<style>
+{{CSS}}
+</style>
+</head>
+<body>
+<aside id="side">
+  <h1 id="title"></h1>
+  <div id="synthetic-banner" hidden>SYNTHETIC<span>made-up values for testing the viewer, not a simulation</span></div>
+  <section>
+    <label id="field-row">Show <select id="field"></select></label>
+    <label>Tag <select id="tag"></select></label>
+    <label>Height measured
+      <select id="ref">
+        <option value="agl">above the ground below the drone (as computed)</option>
+        <option value="tag">above the tag</option>
+        <option value="amsl">above sea level</option>
+      </select>
+    </label>
+    <label id="reftag-row" hidden>Above which tag <select id="reftag"></select></label>
+    <label>Height <output id="height-out"></output>
+      <input type="range" id="height">
+    </label>
+    <p class="note" id="height-note"></p>
+  </section>
+  <section id="range-power">
+    <div class="row">Colors from <input type="number" id="cmin" step="1"> to <input type="number" id="cmax" step="1"> dBm</div>
+  </section>
+  <section id="range-diff" hidden>
+    <div class="row">Colors from &minus;<input type="number" id="dmax" step="0.5" min="0.5"> to +the same, dB</div>
+  </section>
+  <section id="thr-section">
+    <label class="check"><input type="checkbox" id="thr-on"> Shade where heard</label>
+    <div class="row">Heard means power at least <input type="number" id="thr" step="1"> dBm at the receiver input.</div>
+    <p class="note">A plain power threshold. The detection model comes later.</p>
+  </section>
+  <section id="pulse-section" hidden>
+    <label class="check"><input type="checkbox" id="pulses-on" checked> Measured pulses</label>
+    <label>Flight <select id="pulse-flight"></select></label>
+    <label>Pulses from tag <select id="pulse-tag"></select></label>
+    <label>Color pulses by <select id="pulse-color"></select></label>
+    <p class="note" id="pulse-note"></p>
+  </section>
+  <section>
+    <p class="note">Click the map to move the east-west and north-south slices. Draw a line with
+      the line tool in the map's toolbar (or the button below the map) for a slice along it.</p>
+  </section>
+</aside>
+<main>
+  <nav id="tabs">
+    <button data-tab="maps" class="active">Map and slices</button>
+    <button data-tab="three">3D</button>
+    <button data-tab="sections">Cross-sections</button>
+    <button data-tab="about">About this file</button>
+  </nav>
+  <div id="tab-maps" class="tab">
+    <div id="map-col">
+      <div id="map" class="plot"></div>
+      <div class="buttons"><button id="draw-line">Draw a line</button> <button id="clear-line">Clear the line</button> <span id="cross-out" class="note"></span></div>
+    </div>
+    <div id="slice-col">
+      <div id="slice-ew" class="plot slice"></div>
+      <div id="slice-ns" class="plot slice"></div>
+      <div id="slice-line" class="plot slice"></div>
+    </div>
+  </div>
+  <div id="tab-three" class="tab" hidden>
+    <div class="toolbar">
+      Surfaces at
+      <label class="check"><input type="checkbox" id="iso0-on" checked> <input type="number" id="iso0" step="1"></label>
+      <label class="check"><input type="checkbox" id="iso1-on"> <input type="number" id="iso1" step="1"></label>
+      <label class="check"><input type="checkbox" id="iso2-on"> <input type="number" id="iso2" step="1"></label>
+      <span id="iso-unit">dBm</span>
+      &nbsp; Vertical exaggeration <select id="exag"><option>1</option><option>2</option><option selected>3</option><option>5</option><option>10</option></select>
+      <span id="three-status" class="note"></span>
+    </div>
+    <div id="three" class="plot"></div>
+    <p class="note" id="three-note"></p>
+  </div>
+  <div id="tab-sections" class="tab" hidden>
+    <div class="toolbar" id="section-toolbar">
+      <label>Section <select id="section"></select></label>
+      <span id="component-boxes"></span>
+      &nbsp; Line of sight to the drone at <input type="number" id="los-d" step="10"> m along, height
+      <select id="los-h"></select>
+      <span class="note">(or click a curve)</span>
+    </div>
+    <div id="section-plot" class="plot"></div>
+    <p class="note" id="section-note"></p>
+  </div>
+  <div id="tab-about" class="tab" hidden>
+    <div id="about"></div>
+  </div>
+</main>
+<script type="application/json" id="uavrt-data">{{DATA}}</script>
+<script>
+{{PLOTLY}}
+</script>
+<script>
+{{APP}}
+</script>
+</body>
+</html>
