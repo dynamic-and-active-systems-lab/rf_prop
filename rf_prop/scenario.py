@@ -11,7 +11,7 @@ height_agl_m) would otherwise be silently ignored.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -21,7 +21,11 @@ from .types import CLUTTER_CLASSES, ClutterSpec, GeoPoint, GroundConstants
 
 PATTERN_NAMES = ("isotropic", "half_wave_dipole", "short_dipole")
 TERRAIN_MODELS = ("p1812", "itm")
-DEM_SOURCES = ("copernicus_glo30", "file")
+ELEVATION_TYPES = ("copernicus_glo30", "file")
+# EGM2008 geoid; UK Ordnance Datum Newlyn; NZ Vertical Datum 2016; US North American Vertical
+# Datum of 1988. The terrain module converts each to EGM2008; add a datum here only with that.
+VERTICAL_DATUMS = ("egm2008", "odn", "nzvd2016", "navd88")
+SURFACE_KINDS = ("surface", "bare_earth")  # surface models include trees and buildings
 
 
 class ScenarioError(ValueError):
@@ -37,19 +41,40 @@ class Bounds:
 
 
 @dataclass(frozen=True)
-class SiteSpec:
-    """One site: the area, its elevation data, its ground and its clutter.
+class ElevationSource:
+    """One elevation dataset available at a site.
 
-    folder is the directory holding the site file; elevation tiles are cached in folder/dem/.
-    Exactly one of ground_type and ground is set.
+    name: short label, unique within the site, used to pick sources in a scenario.
+    type: one of ELEVATION_TYPES. "copernicus_glo30" is downloaded on demand; "file" is a local
+        GeoTIFF (for example a national lidar model), in any map projection.
+    path: the file, for type "file"; None otherwise.
+    vertical_datum: one of VERTICAL_DATUMS. Heights are converted to EGM2008 when read.
+    surface: one of SURFACE_KINDS. A "surface" model reports treetops in forest.
+    """
+
+    name: str
+    type: str
+    path: Path | None
+    vertical_datum: str
+    surface: str
+
+
+@dataclass(frozen=True)
+class SiteSpec:
+    """One site: the area, the elevation data available for it, its ground and its clutter.
+
+    folder is the directory holding the site file; downloaded elevation tiles are cached in
+    folder/dem/. elevation_sources lists every dataset the site offers; default_elevation is the
+    priority order used when a scenario does not choose. Exactly one of ground_type and ground is
+    set.
     """
 
     name: str
     folder: Path
     reference: GeoPoint
     bounds: Bounds
-    dem_source: str
-    dem_path: Path | None
+    elevation_sources: tuple[ElevationSource, ...]
+    default_elevation: tuple[str, ...]
     ground_type: str | None
     ground: GroundConstants | None
     clutter: ClutterSpec | None
@@ -93,6 +118,13 @@ class ReceiverSpec:
 
 @dataclass(frozen=True)
 class PropagationSpec:
+    """How propagation is computed for this trial.
+
+    elevation: the site's elevation sources to use, in priority order: each point takes its
+    height from the first source that covers it. Empty means the site's default_elevation.
+    """
+
+    elevation: tuple[str, ...] = ()
     terrain_model: str = "p1812"
     blend_start_m: float = 250.0
     blend_end_m: float = 500.0
@@ -150,6 +182,17 @@ def _clutter(d: Any, where: str) -> ClutterSpec | None:
     return ClutterSpec(d["clutter_class"], _num(d, "height_m", where))
 
 
+def _source_order(v: Any, available: list[str], where: str) -> tuple[str, ...]:
+    if not isinstance(v, list) or not v:
+        raise ScenarioError(f"{where}: must be a non-empty list of elevation source names")
+    unknown = [n for n in v if n not in available]
+    if unknown:
+        raise ScenarioError(f"{where}: unknown elevation source(s) {unknown}; the site offers {available}")
+    if len(set(v)) != len(v):
+        raise ScenarioError(f"{where}: a source is listed twice")
+    return tuple(str(n) for n in v)
+
+
 def _read_yaml(path: Path) -> dict:
     try:
         with open(path, encoding="utf-8") as f:
@@ -166,21 +209,38 @@ def _read_yaml(path: Path) -> dict:
 
 def load_site(path: str | Path) -> SiteSpec:
     path = Path(path).resolve()
-    d = _take(_read_yaml(path), str(path), ("name", "reference", "bounds", "dem"), ("ground_type", "ground", "clutter"))
+    d = _take(
+        _read_yaml(path),
+        str(path),
+        ("name", "reference", "bounds", "elevation_sources", "default_elevation"),
+        ("ground_type", "ground", "clutter"),
+    )
     w = str(path)
     ref = _take(d["reference"], f"{w}.reference", ("lat_deg", "lon_deg"))
     b = _take(d["bounds"], f"{w}.bounds", ("south_deg", "north_deg", "west_deg", "east_deg"))
     bounds = Bounds(*(_num(b, k, f"{w}.bounds") for k in ("south_deg", "north_deg", "west_deg", "east_deg")))
     if not (bounds.south_deg < bounds.north_deg and bounds.west_deg < bounds.east_deg):
         raise ScenarioError(f"{w}.bounds: need south < north and west < east")
-    dem = _take(d["dem"], f"{w}.dem", ("source",), ("path",))
-    if dem["source"] not in DEM_SOURCES:
-        raise ScenarioError(f"{w}.dem.source: {dem['source']!r} is not one of {DEM_SOURCES}")
-    dem_path = None
-    if dem["source"] == "file":
-        if "path" not in dem:
-            raise ScenarioError(f"{w}.dem: source 'file' needs a path")
-        dem_path = (path.parent / dem["path"]).resolve()
+    if not isinstance(d["elevation_sources"], list) or not d["elevation_sources"]:
+        raise ScenarioError(f"{w}.elevation_sources: must be a non-empty list")
+    sources = []
+    for i, e in enumerate(d["elevation_sources"]):
+        where = f"{w}.elevation_sources[{i}]"
+        _take(e, where, ("name", "type", "vertical_datum", "surface"), ("path",))
+        if e["type"] not in ELEVATION_TYPES:
+            raise ScenarioError(f"{where}.type: {e['type']!r} is not one of {ELEVATION_TYPES}")
+        if e["vertical_datum"] not in VERTICAL_DATUMS:
+            raise ScenarioError(f"{where}.vertical_datum: {e['vertical_datum']!r} is not one of {VERTICAL_DATUMS}")
+        if e["surface"] not in SURFACE_KINDS:
+            raise ScenarioError(f"{where}.surface: {e['surface']!r} is not one of {SURFACE_KINDS}")
+        if (e["type"] == "file") != ("path" in e):
+            raise ScenarioError(f"{where}: type 'file' needs a path, and only type 'file' takes one")
+        src_path = (path.parent / e["path"]).resolve() if "path" in e else None
+        sources.append(ElevationSource(str(e["name"]), e["type"], src_path, e["vertical_datum"], e["surface"]))
+    names = [e.name for e in sources]
+    if len(set(names)) != len(names):
+        raise ScenarioError(f"{w}.elevation_sources: names must be unique, got {names}")
+    default_elevation = _source_order(d["default_elevation"], names, f"{w}.default_elevation")
     if ("ground_type" in d) == ("ground" in d):
         raise ScenarioError(f"{w}: give exactly one of ground_type and ground")
     ground = None
@@ -192,8 +252,8 @@ def load_site(path: str | Path) -> SiteSpec:
         folder=path.parent,
         reference=GeoPoint(_num(ref, "lat_deg", f"{w}.reference"), _num(ref, "lon_deg", f"{w}.reference")),
         bounds=bounds,
-        dem_source=dem["source"],
-        dem_path=dem_path,
+        elevation_sources=tuple(sources),
+        default_elevation=default_elevation,
         ground_type=d.get("ground_type"),
         ground=ground,
         clutter=_clutter(d.get("clutter"), f"{w}.clutter"),
@@ -255,8 +315,22 @@ def load_scenario(path: str | Path) -> ScenarioSpec:
         antenna=AntennaSpec(pattern, a["mount"], _num(a, "height_below_drone_m", f"{w}.receiver.antenna") if "height_below_drone_m" in a else 0.0),
     )
 
-    p = _take(d.get("propagation", {}), f"{w}.propagation", (), ("terrain_model", "blend_start_m", "blend_end_m", "location_pct", "time_pct"))
-    prop = PropagationSpec(**{k: (p[k] if k == "terrain_model" else _num(p, k, f"{w}.propagation")) for k in p})
+    p = _take(
+        d.get("propagation", {}),
+        f"{w}.propagation",
+        (),
+        ("elevation", "terrain_model", "blend_start_m", "blend_end_m", "location_pct", "time_pct"),
+    )
+    available = [e.name for e in site.elevation_sources]
+    kwargs: dict[str, Any] = {}
+    for k in p:
+        if k == "elevation":
+            kwargs[k] = _source_order(p[k], available, f"{w}.propagation.elevation")
+        elif k == "terrain_model":
+            kwargs[k] = p[k]
+        else:
+            kwargs[k] = _num(p, k, f"{w}.propagation")
+    prop = PropagationSpec(**kwargs)
     if prop.terrain_model not in TERRAIN_MODELS:
         raise ScenarioError(f"{w}.propagation.terrain_model: must be one of {TERRAIN_MODELS}")
     if not (0 <= prop.blend_start_m < prop.blend_end_m):
@@ -272,3 +346,16 @@ def load_scenario(path: str | Path) -> ScenarioSpec:
         propagation=prop,
         fading=dict(d.get("fading") or {}),
     )
+
+
+def elevation_order(scenario: ScenarioSpec) -> tuple[str, ...]:
+    """The elevation sources this scenario uses, in priority order (its own choice, else the site's)."""
+    return scenario.propagation.elevation or scenario.site.default_elevation
+
+
+def with_elevation(scenario: ScenarioSpec, names: list[str] | tuple[str, ...]) -> ScenarioSpec:
+    """A copy of the scenario using a different elevation source order. For code that sweeps or
+    compares sources; the names must be among the site's elevation_sources."""
+    available = [e.name for e in scenario.site.elevation_sources]
+    order = _source_order(list(names), available, f"{scenario.path}: with_elevation")
+    return replace(scenario, propagation=replace(scenario.propagation, elevation=order))

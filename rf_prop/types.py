@@ -87,6 +87,7 @@ class TerrainProfile:
     ground_amsl_m: ground height above mean sea level at each point, meters.
     lat_deg, lon_deg: position of each point.
     clutter_class, clutter_height_m: per-point clutter, or None where the site gives none.
+    elevation_source: per-point name of the elevation source used, or None if not recorded.
     """
 
     distance_m: FloatArray
@@ -95,6 +96,7 @@ class TerrainProfile:
     lon_deg: FloatArray
     clutter_class: list[str] | None = None
     clutter_height_m: FloatArray | None = None
+    elevation_source: list[str] | None = None
 
     def __post_init__(self) -> None:
         n = len(self.distance_m)
