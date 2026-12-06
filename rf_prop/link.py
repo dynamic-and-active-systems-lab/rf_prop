@@ -6,8 +6,9 @@ fading; those are added later, in phase 3). The map generator and both simulator
 
 The rules followed here are in docs/INTERFACES.md section 6. In short:
 
-- Near model: two-ray over a flat plane at the tag's ground height, with the drone antenna's
-  gain applied to each ray in its own direction. The tag is isotropic (DESIGN.md section 10).
+- Near model: two-ray over a plane through the tag's ground point, tilted to the least-squares
+  slope of the terrain between tag and drone, with the drone antenna's gain applied to each ray in
+  its own direction. The tag is isotropic (DESIGN.md section 10).
 - Far model: ITU-R P.1812 over the terrain profile, between isotropic antennas, minus the drone
   antenna's gain toward the tag along the straight line.
 - A tag below 1 m: P.1812 is evaluated with the tag at 1 m, then corrected by the two-ray height
@@ -42,6 +43,12 @@ logger = logging.getLogger(__name__)
 TERRAIN_MODEL_MIN_HEIGHT_M = 1.0
 # Py1812 refuses profiles with fewer than 5 points (report of task w1-3, item 3).
 TERRAIN_MODEL_MIN_POINTS = 5
+# Terrain profile spacing. Finer than GLO-30's 30 m so 1 m lidar is not undersampled (report of
+# task w2-1, item 2); every profile also gets at least TERRAIN_MODEL_MIN_POINTS points.
+PROFILE_SPACING_M = 10.0
+# Below this ground distance the near model uses a level plane through the tag's ground (the
+# drone is effectively overhead, and a profile needs two distinct points).
+NEAR_PLANE_MIN_DISTANCE_M = 1.0
 
 
 @dataclass
@@ -87,6 +94,7 @@ class Link:
         self._mount = rx.mount
         self._antenna_drop_m = rx.height_below_drone_m
         self._ground_cache: dict[float, GroundConstants] = {}
+        self._axes_cache: dict = {}
         self._refractivity_kwargs = _refractivity_kwargs(scenario)
 
     # --- pieces ------------------------------------------------------------------------------
@@ -99,9 +107,9 @@ class Link:
             self._ground_cache[frequency_hz] = tworay.ground_constants(site.ground_type, frequency_hz)
         return self._ground_cache[frequency_hz]
 
-    def rx_gain_dbi(self, attitude: Attitude, east: float, north: float, up: float) -> float:
-        """The drone antenna's gain toward an ENU direction."""
-        return float(_rx_gain_dbi(self._pattern, self._mount, attitude, east, north, up))
+    def rx_gain_dbi(self, attitude: Attitude, east, north, up):
+        """The drone antenna's gain toward ENU direction(s), dBi."""
+        return _rx_gain_dbi(self._pattern, self._mount, attitude, east, north, up, self._axes_cache)
 
     # --- the link ------------------------------------------------------------------------------
 
@@ -121,26 +129,47 @@ class Link:
         az_deg, el_deg, slant_m = (float(v) for v in geometry.look_angles(rx_point, tag_point))
         notes: dict = {}
 
-        # Near model: heights above the flat plane at the tag's ground (INTERFACES section 2).
-        rx_h_m = rx_point.amsl_m - tag_ground_m
-        if rx_h_m < 0:
-            notes["near_rx_height_clamped_from_m"] = rx_h_m
-            rx_h_m = 0.0
+        # Near model: two-ray over a plane through the tag's ground point, tilted to the
+        # least-squares slope of the terrain between tag and drone (INTERFACES section 6, rule 6).
+        # A least-squares straight line is how ITU-R P.1812 derives its smooth-Earth surface
+        # (Annex 1, Attachment 1, section 5.6.1, as implemented in Py1812's smooth_earth_heights);
+        # here the line is pinned to the tag's ground point because the tag sits on the ground.
         az_rad = math.radians(az_deg)
-
-        def rx_amplitude(elev_deg):
-            e = np.asarray(elev_deg, dtype=float)
-            cos_e = np.cos(np.radians(e))
-            g_dbi = _rx_gain_dbi(
-                self._pattern, self._mount, attitude,
-                math.sin(az_rad) * cos_e, math.cos(az_rad) * cos_e, np.sin(np.radians(e)),
+        slope_rad = 0.0
+        if d_m >= NEAR_PLANE_MIN_DISTANCE_M:
+            near_profile = terrain.terrain_profile(
+                self.dem, tag.position.lat_deg, tag.position.lon_deg, rx_point.lat_deg, rx_point.lon_deg,
+                spacing_m=_spacing(d_m),
             )
+            x = near_profile.distance_m
+            dz = near_profile.ground_amsl_m - tag_ground_m
+            slope_rad = math.atan(float(np.dot(x, dz) / np.dot(x, x)))
+        cos_a, sin_a = math.cos(slope_rad), math.sin(slope_rad)
+        # The drone antenna in the plane's frame, origin at the tag's ground point: along the
+        # plane (toward the drone) and perpendicular to it. The tag, h above its ground, sits at
+        # (h sin a, h cos a); near() places it.
+        rel_z_m = rx_point.amsl_m - tag_ground_m
+        rx_h_plane_m = rel_z_m * cos_a - d_m * sin_a
+        rx_x_plane_m = d_m * cos_a + rel_z_m * sin_a
+        notes["near_plane_slope_deg"] = math.degrees(slope_rad)
+        if rx_h_plane_m < 0:
+            notes["near_rx_height_clamped_from_m"] = rx_h_plane_m
+            rx_h_plane_m = 0.0
+        slope_deg = math.degrees(slope_rad)
+
+        def rx_amplitude(elev_plane_deg):
+            # The two-ray model gives angles relative to the plane; the direction back toward
+            # the tag runs downhill by the slope, so world elevation = plane elevation - slope.
+            e = np.radians(np.asarray(elev_plane_deg, dtype=float) - slope_deg)
+            g_dbi = self.rx_gain_dbi(attitude, math.sin(az_rad) * np.cos(e), math.cos(az_rad) * np.cos(e), np.sin(e))
             return 10.0 ** (np.asarray(g_dbi, dtype=float) / 20.0)
 
         def near(tag_h_m: float) -> float:
-            if d_m == 0.0 and abs(rx_h_m - tag_h_m) == 0.0:
+            t_h = tag_h_m * cos_a
+            dist = rx_x_plane_m - tag_h_m * sin_a
+            if abs(dist) < 1e-9 and abs(rx_h_plane_m - t_h) < 1e-9:
                 raise ValueError("the drone antenna and the tag are at the same point")
-            r = tworay.two_ray(tag_h_m, rx_h_m, d_m, f_hz, ground, tag.polarization, None, rx_amplitude)
+            r = tworay.two_ray(t_h, rx_h_plane_m, abs(dist), f_hz, ground, tag.polarization, None, rx_amplitude)
             return float(r.transmission_loss_db)
 
         near_db = near(tag.height_agl_m)
@@ -156,7 +185,7 @@ class Link:
         far_valid = False
         sources: tuple[str, ...] = ()
         if w > 0.0 and d_m > 0.0:
-            far = self._far(tag, rx_point, d_m, f_hz, ground, rx_amplitude, near)
+            far = self._far(tag, rx_point, d_m, f_hz, near, near_db)
             far_basic_db, far_corr_db, far_valid, sources, far_notes = far
             far_db = far_basic_db + far_corr_db - g_direct_dbi
             notes["far"] = far_notes
@@ -199,14 +228,13 @@ class Link:
             notes=notes,
         )
 
-    def _far(self, tag, rx_point, d_m, f_hz, ground, rx_amplitude, near):
+    def _far(self, tag, rx_point, d_m, f_hz, near, near_db):
         """ITU-R P.1812 basic loss and the low-tag height correction (INTERFACES section 6)."""
         site = self.scenario.site
         prop = self.scenario.propagation
-        spacing_m = min(self.dem.resolution_m, d_m / (TERRAIN_MODEL_MIN_POINTS - 1))
         profile = terrain.terrain_profile(
             self.dem, tag.position.lat_deg, tag.position.lon_deg, rx_point.lat_deg, rx_point.lon_deg,
-            clutter=site.clutter, spacing_m=spacing_m,
+            clutter=site.clutter, spacing_m=_spacing(d_m),
         )
         profile = _zero_clutter_on_surface_points(profile, self._surface_sources)
         rx_agl_m = rx_point.amsl_m - float(profile.ground_amsl_m[-1])
@@ -223,7 +251,7 @@ class Link:
         )
         corr_db = 0.0
         if tag.height_agl_m < TERRAIN_MODEL_MIN_HEIGHT_M:
-            corr_db = near(tag.height_agl_m) - near(TERRAIN_MODEL_MIN_HEIGHT_M)
+            corr_db = near_db - near(TERRAIN_MODEL_MIN_HEIGHT_M)
         notes["terrain_model_notes"] = r.notes
         return float(r.basic_loss_db), float(corr_db), bool(r.in_validity_range), sources, notes
 
@@ -247,9 +275,19 @@ def _pattern(name: str):
     return antenna.load_pattern_csv(Path(name))
 
 
-def _rx_gain_dbi(pattern, mount: str, attitude: Attitude, east, north, up):
+def _spacing(d_m: float) -> float:
+    return min(PROFILE_SPACING_M, d_m / (TERRAIN_MODEL_MIN_POINTS - 1))
+
+
+def _rx_gain_dbi(pattern, mount: str, attitude: Attitude, east, north, up, axes_cache: dict | None = None):
     """Drone antenna gain toward ENU direction(s). Hanging antennas hang straight down (no swing yet)."""
-    axes = antenna.antenna_axes_enu(mount, attitude)
+    key = (mount, attitude)
+    if axes_cache is not None and key in axes_cache:
+        axes = axes_cache[key]
+    else:
+        axes = antenna.antenna_axes_enu(mount, attitude)
+        if axes_cache is not None:
+            axes_cache[key] = axes
     return antenna.gain_toward(pattern, axes, east, north, up)
 
 
