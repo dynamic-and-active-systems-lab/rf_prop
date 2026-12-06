@@ -4,7 +4,19 @@ A site offers one or more elevation sources (scenario.ElevationSource): Copernic
 downloaded on demand, and any local files such as national lidar models. The caller picks which
 to use and in what priority order; each point takes its height from the first chosen source that
 covers it. All heights are converted to EGM2008 when read (docs/INTERFACES.md section 2).
-Downloaded tiles are cached inside the site's folder (sites/<name>/dem/), never inside the package.
+Downloaded GLO-30 tiles are cached in the site's data folder, <SiteSpec.data_folder>/glo30/
+(scenario.data_dir(), outside the repository, docs/INTERFACES.md section 7). A SiteSpec built
+without a data folder, as tests do, caches them in <SiteSpec.folder>/dem/ instead.
+
+Local files: a "file" source's path is one GeoTIFF or a glob pattern (Python's glob module) such
+as <data folder>/ea_lidar_dtm_1m/*.tif, because national lidar comes as tiles. Every matching
+file is read as part of the one source. Files are taken in order of their full paths. Files that
+share a grid (the same horizontal CRS and post spacing, with post positions differing by whole
+posts) are mosaicked onto one grid, so interpolation is exact across the edges between them;
+where they overlap, the first file's posts are kept unless they hold no data. Files that do not
+share a grid with any earlier file form a grid of their own, and the grids are looked up one
+after another, in order of their first file. A point between two such grids is covered only if
+one of them has all four surrounding posts.
 
 Copernicus GLO-30 on AWS open data (checked 2026-12-06):
 - Bucket: s3://copernicus-dem-30m (region eu-central-1), read anonymously over HTTPS at
@@ -44,6 +56,7 @@ covered.
 
 from __future__ import annotations
 
+import glob
 import logging
 import math
 import urllib.error
@@ -57,6 +70,7 @@ import numpy as np
 import pyproj
 import rasterio
 import rasterio.errors
+import rasterio.io
 import rasterio.warp
 import rasterio.windows
 from numpy.typing import ArrayLike
@@ -64,6 +78,7 @@ from pyproj import CRS, Geod, Transformer
 from pyproj.crs import CompoundCRS
 from pyproj.exceptions import ProjError
 from pyproj.transformer import TransformerGroup
+from rasterio.enums import MaskFlags
 
 from .scenario import ElevationSource, SiteSpec
 from .types import ClutterSpec, FloatArray, TerrainProfile
@@ -136,8 +151,51 @@ def _read_bounds(site: SiteSpec) -> tuple[float, float, float, float]:
     return (max(b.south_deg - dlat, -90.0), min(b.north_deg + dlat, 90.0), b.west_deg - dlon, b.east_deg + dlon)
 
 
-def _dem_folder(site: SiteSpec) -> Path:
+def _glo30_folder(site: SiteSpec) -> Path:
+    """Where GLO-30 tiles are cached: <data folder>/glo30/, or <site folder>/dem/ for a site
+    built without a data folder."""
+    if site.data_folder is not None:
+        return Path(site.data_folder) / "glo30"
     return Path(site.folder) / "dem"
+
+
+_GLOB_CHARS = "*?["
+
+
+def _is_pattern(path: Path) -> bool:
+    return any(c in str(path) for c in _GLOB_CHARS)
+
+
+def _file_paths(spec: ElevationSource, site: SiteSpec) -> list[Path]:
+    """The files of a "file" source: its path, or every file its glob pattern matches, sorted.
+
+    Raises FileNotFoundError naming the file, or the folder and pattern, and where to get the data.
+    """
+    path = Path(spec.path)  # type: ignore[arg-type]
+    where_to_get = (
+        f"It is fetched by hand; for this datum ({spec.vertical_datum}) the usual source is "
+        f"{_WHERE_TO_GET[spec.vertical_datum]}. The files must cover lat {site.bounds.south_deg} to "
+        f"{site.bounds.north_deg}, lon {site.bounds.west_deg} to {site.bounds.east_deg}, plus about "
+        f"{_MARGIN_M:.0f} m."
+    )
+    if not _is_pattern(path):
+        if not path.is_file():
+            raise FileNotFoundError(
+                f"elevation source {spec.name!r} of site {site.name!r} needs the file {path}, which is not there. "
+                f"{where_to_get}"
+            )
+        return [path]
+    folder = path
+    while _is_pattern(folder):
+        folder = folder.parent
+    found = sorted(Path(p) for p in glob.glob(str(path)))
+    found = [p for p in found if p.is_file()]
+    if not found:
+        raise FileNotFoundError(
+            f"elevation source {spec.name!r} of site {site.name!r}: no file in the folder {folder} matches "
+            f"the pattern {str(path.relative_to(folder))!r} (full pattern {path}). {where_to_get}"
+        )
+    return found
 
 
 def _download(url: str, dest: Path) -> None:
@@ -192,7 +250,7 @@ def _glo30_tile_list(folder: Path) -> set[str]:
 
 
 def _ensure_glo30(site: SiteSpec) -> list[Path]:
-    folder = _dem_folder(site)
+    folder = _glo30_folder(site)
     paths = []
     tile_list: set[str] | None = None
     for la, lo in _glo30_tiles_needed(*_read_bounds(site)):
@@ -365,21 +423,15 @@ def _seam_sample(upper: _Grid, lower: _Grid, x: FloatArray, y: FloatArray) -> tu
 
 
 @dataclass
-class _Source:
-    """One elevation source as opened for a site: grid pieces plus how to reach them."""
+class _Part:
+    """Grid pieces in one coordinate system, plus how to reach them from WGS84 and EGM2008."""
 
-    spec: ElevationSource
     pieces: list[_Grid]
     to_xy: Transformer | None  # WGS84 lon, lat to the pieces' x, y; None if they are lon, lat
     to_egm: Transformer | None  # x, y, height to lon, lat, EGM2008 height; None if already EGM2008
-    resolution_m: float
     seams: list[tuple[int, int]] = field(default_factory=list)  # (upper, lower) piece indices
 
-    @property
-    def name(self) -> str:
-        return self.spec.name
-
-    def sample(self, lat: FloatArray, lon: FloatArray) -> tuple[FloatArray, np.ndarray]:
+    def sample(self, lat: FloatArray, lon: FloatArray, spec: ElevationSource) -> tuple[FloatArray, np.ndarray]:
         """EGM2008 heights and a covered mask, for 1-D arrays of points."""
         out = np.full(lat.shape, np.nan)
         ok = np.zeros(lat.shape, bool)
@@ -415,26 +467,60 @@ class _Source:
             if not np.all(np.isfinite(h)):
                 i = np.flatnonzero(ok)[~np.isfinite(h)][0]
                 raise ElevationDataError(
-                    f"elevation source {self.name!r}: converting {self.spec.vertical_datum} to EGM2008 failed at "
+                    f"elevation source {spec.name!r}: converting {spec.vertical_datum} to EGM2008 failed at "
                     f"lat {lat[i]:.6f}, lon {lon[i]:.6f} (outside the datum grid?)"
                 )
             out[ok] = h
         return out, ok
 
 
-def _pixel_center_grid(values: np.ndarray, transform: rasterio.Affine, where: str) -> _Grid:
-    if transform.b != 0 or transform.d != 0:
-        raise ElevationDataError(f"{where}: rotated or sheared rasters are not supported")
-    # GDAL reports the geotransform of pixel corners even for PixelIsPoint files (it shifts by
-    # half a pixel itself), so post centers are always at (col + 0.5, row + 0.5).
-    x0 = transform.c + 0.5 * transform.a
-    y0 = transform.f + 0.5 * transform.e
-    return _Grid(values, float(x0), float(y0), float(transform.a), float(transform.e))
+@dataclass
+class _Source:
+    """One elevation source as opened for a site: one or more parts, looked up in order."""
+
+    spec: ElevationSource
+    parts: list[_Part]
+    resolution_m: float
+
+    @property
+    def name(self) -> str:
+        return self.spec.name
+
+    def sample(self, lat: FloatArray, lon: FloatArray) -> tuple[FloatArray, np.ndarray]:
+        """EGM2008 heights and a covered mask, for 1-D arrays of points."""
+        out = np.full(lat.shape, np.nan)
+        ok = np.zeros(lat.shape, bool)
+        for part in self.parts:
+            todo = ~ok
+            if not todo.any():
+                break
+            v, k = part.sample(lat[todo], lon[todo], self.spec)
+            idx = np.flatnonzero(todo)[k]
+            out[idx] = v[k]
+            ok[idx] = True
+        return out, ok
 
 
-def _as_float_array(masked: np.ma.MaskedArray) -> np.ndarray:
-    dtype = np.float64 if masked.dtype == np.float64 else np.float32
-    return np.ma.filled(masked.astype(dtype), np.nan)
+def _read_float(ds: rasterio.io.DatasetReader, window: rasterio.windows.Window) -> np.ndarray:
+    """Band 1 inside window as float64 if the file holds float64, else float32, with NaN where
+    GDAL's mask says there is no data (a nodata value, an internal mask or an alpha band).
+
+    Reads straight into the float type and blanks no-data posts in place, comparing with the
+    nodata value when that is all the mask is. A masked-array read, or GDAL's mask read, each
+    hold about one more copy of the block, which for a 5 km lidar tile is 100 MB or more.
+    """
+    dtype = np.float64 if ds.dtypes[0] == "float64" else np.float32
+    values = ds.read(1, window=window, out_dtype=dtype)
+    flags = ds.mask_flag_enums[0]
+    if MaskFlags.all_valid in flags:
+        pass
+    elif flags == [MaskFlags.nodata]:
+        nodata = dtype(ds.nodata)  # the comparison GDAL makes, in the type read
+        if not np.isnan(nodata):
+            values[values == nodata] = np.nan
+    else:  # an internal mask or an alpha band
+        values[ds.read_masks(1, window=window) == 0] = np.nan
+    return values
 
 
 def _geographic_resolution_m(grid: _Grid, lat_c: float, lon_c: float) -> float:
@@ -479,7 +565,7 @@ def _open_glo30(spec: ElevationSource, site: SiteSpec, paths: list[Path]) -> _So
                 continue
             window = rasterio.windows.Window(b_lo - j0, i0 - a_hi, b_hi - b_lo + 1, a_hi - a_lo + 1)
             with rasterio.open(p) as ds:
-                block = _as_float_array(ds.read(1, window=window, masked=True))
+                block = _read_float(ds, window)
             mosaic[i_hi - a_hi : i_hi - a_lo + 1, b_lo - j_lo : b_hi - j_lo + 1] = block
         pieces.append(_Grid(mosaic, j_lo * dx, i_hi * dy, dx, -dy))
     # North to south, so seams pair each band with the one below it.
@@ -491,7 +577,7 @@ def _open_glo30(spec: ElevationSource, site: SiteSpec, paths: list[Path]) -> _So
     if not pieces:
         log.warning("elevation source %r: no GLO-30 data inside the site's bounds", spec.name)
     to_egm = _height_transformer(CRS.from_epsg(4326), spec)
-    return _Source(spec, pieces, None, to_egm, res, seams)
+    return _Source(spec, [_Part(pieces, None, to_egm, seams)], res)
 
 
 def _file_crs(path: Path, spec: ElevationSource) -> CRS:
@@ -510,75 +596,207 @@ def _file_crs(path: Path, spec: ElevationSource) -> CRS:
     return horizontal
 
 
-def _open_file(spec: ElevationSource, site: SiteSpec) -> _Source:
-    path = Path(spec.path)  # type: ignore[arg-type]
+@dataclass
+class _TileInfo:
+    """Header of one file of a "file" source."""
+
+    path: Path
+    horizontal: CRS
+    transform: rasterio.Affine
+    width: int
+    height: int
+    float64: bool  # read as float64 (the file holds float64); otherwise float32
+
+    # GDAL reports the geotransform of pixel corners even for PixelIsPoint files (it shifts by
+    # half a pixel itself), so post centers are always at (col + 0.5, row + 0.5).
+    @property
+    def x0(self) -> float:
+        return self.transform.c + 0.5 * self.transform.a  # first post center
+
+    @property
+    def y0(self) -> float:
+        return self.transform.f + 0.5 * self.transform.e
+
+
+@dataclass
+class _TileGroup:
+    """Files on one grid: the same horizontal CRS and spacing, posts differing by whole posts."""
+
+    tiles: list[_TileInfo]
+
+    @property
+    def first(self) -> _TileInfo:
+        return self.tiles[0]
+
+    def offset(self, t: _TileInfo) -> tuple[int, int] | None:
+        """(row, column) of t's first post on this group's lattice, or None if t is not on it."""
+        f = self.first
+        if not t.horizontal.equals(f.horizontal):
+            return None
+        tol = 1e-9  # relative tolerance on the spacing
+        if abs(t.transform.a - f.transform.a) > tol * abs(f.transform.a):
+            return None
+        if abs(t.transform.e - f.transform.e) > tol * abs(f.transform.e):
+            return None
+        fc = (t.x0 - f.x0) / f.transform.a
+        fr = (t.y0 - f.y0) / f.transform.e
+        if abs(fc - round(fc)) > 1e-6 or abs(fr - round(fr)) > 1e-6:  # in posts
+            return None
+        return round(fr), round(fc)
+
+
+def _tile_info(path: Path, spec: ElevationSource) -> _TileInfo:
     horizontal = _file_crs(path, spec)
-    south, north, west, east = _read_bounds(site)
     with rasterio.open(path) as ds:
-        left, bottom, right, top = rasterio.warp.transform_bounds(
-            "EPSG:4326", ds.crs, west, south, east, north, densify_pts=21
-        )
-        full = rasterio.windows.Window(0, 0, ds.width, ds.height)
-        try:
-            win = rasterio.windows.from_bounds(left, bottom, right, top, transform=ds.transform)
-            # One extra post on every side, so points at the edge of the area have neighbors.
-            col0 = math.floor(win.col_off) - 1
-            row0 = math.floor(win.row_off) - 1
-            col1 = math.ceil(win.col_off + win.width) + 1
-            row1 = math.ceil(win.row_off + win.height) + 1
-            win = rasterio.windows.Window(col0, row0, col1 - col0, row1 - row0).intersection(full)
-        except rasterio.errors.WindowError:
-            win = None
-        if win is None or win.width < 2 or win.height < 2:
-            log.warning("elevation source %r: %s does not cover the site's bounds", spec.name, path)
-            pieces = []
+        t = ds.transform
+        if t.b != 0 or t.d != 0:
+            raise ElevationDataError(f"elevation source {spec.name!r}: {path} is rotated or sheared, which is not supported")
+        return _TileInfo(path, horizontal, t, ds.width, ds.height, ds.dtypes[0] == "float64")
+
+
+def _group_tiles(tiles: list[_TileInfo]) -> list[_TileGroup]:
+    """Put each file in the first group whose grid it shares, else in a new group."""
+    groups: list[_TileGroup] = []
+    for t in tiles:
+        for g in groups:
+            if g.offset(t) is not None:
+                g.tiles.append(t)
+                break
         else:
-            values = _as_float_array(ds.read(1, window=win, masked=True))
-            pieces = [_pixel_center_grid(values, ds.window_transform(win), f"elevation source {spec.name!r}")]
-    if horizontal.is_geographic:
-        lat_c = 0.5 * (site.bounds.south_deg + site.bounds.north_deg)
-        lon_c = 0.5 * (site.bounds.west_deg + site.bounds.east_deg)
-        res = max((_geographic_resolution_m(g, lat_c, lon_c) for g in pieces), default=float("nan"))
-    else:
-        unit_m = horizontal.axis_info[0].unit_conversion_factor
-        res = max((max(abs(g.dx), abs(g.dy)) * unit_m for g in pieces), default=float("nan"))
-    return _Source(spec, pieces, _horizontal_transformer(horizontal, spec), _height_transformer(horizontal, spec), res)
+            groups.append(_TileGroup([t]))
+    return groups
+
+
+def _window_with_margin(
+    ds: rasterio.io.DatasetReader, bounds: tuple[float, float, float, float]
+) -> rasterio.windows.Window | None:
+    """The part of ds inside bounds (left, bottom, right, top, in its CRS), plus one post on every
+    side so points at the edge of the area have neighbors. None if fewer than one post overlaps."""
+    full = rasterio.windows.Window(0, 0, ds.width, ds.height)
+    try:
+        win = rasterio.windows.from_bounds(*bounds, transform=ds.transform)
+        col0 = math.floor(win.col_off) - 1
+        row0 = math.floor(win.row_off) - 1
+        col1 = math.ceil(win.col_off + win.width) + 1
+        row1 = math.ceil(win.row_off + win.height) + 1
+        win = rasterio.windows.Window(col0, row0, col1 - col0, row1 - row0).intersection(full)
+    except rasterio.errors.WindowError:
+        return None
+    if win.width < 1 or win.height < 1:
+        return None
+    return win
+
+
+def _mosaic(group: _TileGroup, bounds: tuple[float, float, float, float], spec: ElevationSource) -> _Grid | None:
+    """One grid holding every post of the group's files inside bounds (in the group's CRS).
+
+    Posts no file supplies, such as a missing tile, are NaN (no data). Where files overlap, the
+    earlier file's posts are kept unless they are NaN.
+    """
+    f = group.first
+    windows = []  # (tile, window, lattice row and column of the window's first post)
+    for t in group.tiles:
+        with rasterio.open(t.path) as ds:
+            win = _window_with_margin(ds, bounds)
+        if win is None:
+            log.debug("elevation source %r: %s is outside the site's bounds; skipped", spec.name, t.path)
+            continue
+        r0, c0 = group.offset(t)  # type: ignore[misc]
+        windows.append((t, win, r0 + int(win.row_off), c0 + int(win.col_off)))
+    if not windows:
+        return None
+    i_lo = min(i for _, _, i, _ in windows)
+    j_lo = min(j for _, _, _, j in windows)
+    i_hi = max(i + int(w.height) for _, w, i, _ in windows)
+    j_hi = max(j + int(w.width) for _, w, _, j in windows)
+    if i_hi - i_lo < 2 or j_hi - j_lo < 2:
+        return None
+    dtype = np.float64 if any(t.float64 for t, _, _, _ in windows) else np.float32
+    mosaic = np.full((i_hi - i_lo, j_hi - j_lo), np.nan, dtype=dtype)
+    for t, win, i, j in windows:
+        with rasterio.open(t.path) as ds:
+            block = _read_float(ds, win)
+        dest = mosaic[i - i_lo : i - i_lo + block.shape[0], j - j_lo : j - j_lo + block.shape[1]]
+        np.copyto(dest, block, where=np.isnan(dest))
+    a, e = f.transform.a, f.transform.e
+    return _Grid(mosaic, f.x0 + j_lo * a, f.y0 + i_lo * e, a, e)
+
+
+def _open_file(spec: ElevationSource, site: SiteSpec, paths: list[Path]) -> _Source:
+    """Read the source's files for the site's bounds plus _MARGIN_M (module docstring, "Local files")."""
+    south, north, west, east = _read_bounds(site)
+    tiles = [_tile_info(p, spec) for p in paths]
+    groups = _group_tiles(tiles)
+    parts: list[_Part] = []
+    transformers: list[tuple[CRS, Transformer | None, Transformer | None]] = []
+    resolutions = []
+    for g in groups:
+        horizontal = g.first.horizontal
+        for crs, to_xy, to_egm in transformers:
+            if crs.equals(horizontal):
+                break
+        else:
+            to_xy, to_egm = _horizontal_transformer(horizontal, spec), _height_transformer(horizontal, spec)
+            transformers.append((horizontal, to_xy, to_egm))
+        bounds = rasterio.warp.transform_bounds("EPSG:4326", horizontal, west, south, east, north, densify_pts=21)
+        grid = _mosaic(g, bounds, spec)
+        if grid is None:
+            continue
+        parts.append(_Part([grid], to_xy, to_egm))
+        if horizontal.is_geographic:
+            lat_c = 0.5 * (site.bounds.south_deg + site.bounds.north_deg)
+            lon_c = 0.5 * (site.bounds.west_deg + site.bounds.east_deg)
+            resolutions.append(_geographic_resolution_m(grid, lat_c, lon_c))
+        else:
+            unit_m = horizontal.axis_info[0].unit_conversion_factor
+            resolutions.append(max(abs(grid.dx), abs(grid.dy)) * unit_m)
+    log.info(
+        "elevation source %r: %d file(s) on %d grid(s), %d grid(s) inside the site's bounds",
+        spec.name, len(tiles), len(groups), len(parts),
+    )
+    if not parts:
+        log.warning("elevation source %r: none of its files covers the site's bounds (%s)", spec.name, spec.path)
+    return _Source(spec, parts, max(resolutions, default=float("nan")))
 
 
 # --- public API ----------------------------------------------------------------------------------
+
+
+def _ensure(site: SiteSpec, specs: list[ElevationSource]) -> dict[str, list[Path]]:
+    """ensure_dem, with the files of each source kept apart."""
+    found: dict[str, list[Path]] = {}
+    for spec in specs:
+        if spec.type == "copernicus_glo30":
+            found[spec.name] = _ensure_glo30(site)
+            _height_transformer(CRS.from_epsg(4326), spec)
+        elif spec.type == "file":
+            paths = _file_paths(spec, site)
+            checked: list[CRS] = []
+            for path in paths:
+                horizontal = _file_crs(path, spec)
+                if not any(horizontal.equals(c) for c in checked):
+                    _horizontal_transformer(horizontal, spec)
+                    _height_transformer(horizontal, spec)
+                    checked.append(horizontal)
+            found[spec.name] = paths
+        else:
+            raise ValueError(f"elevation source {spec.name!r}: unknown type {spec.type!r}")
+    return found
 
 
 def ensure_dem(site: SiteSpec, source_names: Sequence[str]) -> list[Path]:
     """Make sure the chosen sources' data covering the site's bounds is on disk. Returns the paths.
 
     Downloads only what is missing, for sources that are downloadable. Raises with a clear message
-    if a download fails or a local file is missing.
+    if a download fails or a local file is missing (FileNotFoundError, also when a glob pattern
+    matches no file).
 
-    GLO-30 tiles go to <site folder>/dem/. The PROJ grids needed to convert a source's heights to
-    EGM2008 are fetched too, into PROJ's user data folder.
+    GLO-30 tiles go to <data folder>/glo30/ (<site folder>/dem/ for a site without a data folder).
+    The PROJ grids needed to convert a source's heights to EGM2008 are fetched too, into PROJ's
+    user data folder.
     """
-    paths: list[Path] = []
-    for spec in _check_names(site, source_names):
-        if spec.type == "copernicus_glo30":
-            paths.extend(_ensure_glo30(site))
-            _height_transformer(CRS.from_epsg(4326), spec)
-        elif spec.type == "file":
-            path = Path(spec.path)  # type: ignore[arg-type]
-            if not path.exists():
-                raise FileNotFoundError(
-                    f"elevation source {spec.name!r} of site {site.name!r} needs the file {path}, which is not there. "
-                    f"It is fetched by hand; for this datum ({spec.vertical_datum}) the usual source is "
-                    f"{_WHERE_TO_GET[spec.vertical_datum]}. Save it (or a GDAL virtual mosaic, .vrt, of its tiles) "
-                    f"at that path, covering lat {site.bounds.south_deg} to {site.bounds.north_deg}, "
-                    f"lon {site.bounds.west_deg} to {site.bounds.east_deg}."
-                )
-            horizontal = _file_crs(path, spec)
-            _horizontal_transformer(horizontal, spec)
-            _height_transformer(horizontal, spec)
-            paths.append(path)
-        else:
-            raise ValueError(f"elevation source {spec.name!r}: unknown type {spec.type!r}")
-    return paths
+    found = _ensure(site, _check_names(site, source_names))
+    return [p for paths in found.values() for p in paths]
 
 
 class Dem:
@@ -601,14 +819,13 @@ class Dem:
         Callers normally pass scenario.elevation_order(scenario).
         """
         specs = _check_names(site, source_names)
-        paths = ensure_dem(site, source_names)
+        found = _ensure(site, specs)
         sources = []
         for spec in specs:
             if spec.type == "copernicus_glo30":
-                tiles = [p for p in paths if p.parent == _dem_folder(site) and p.name.startswith("Copernicus_DSM_COG_10_")]
-                sources.append(_open_glo30(spec, site, tiles))
+                sources.append(_open_glo30(spec, site, found[spec.name]))
             else:
-                sources.append(_open_file(spec, site))
+                sources.append(_open_file(spec, site, found[spec.name]))
         return cls(sources)
 
     @property
