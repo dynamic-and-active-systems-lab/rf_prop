@@ -78,5 +78,10 @@ def test_dem_methods():
     assert isinstance(inspect.getattr_static(terrain.Dem, "resolution_m"), property)
 
 
+def test_link_class():
+    assert list(inspect.signature(link.Link).parameters) == ["scenario", "dem"]
+    assert list(inspect.signature(link.Link.received_power).parameters) == ["self", "tag", "drone", "attitude"]
+
+
 def test_ground_types_unchanged():
     assert tworay.GROUND_TYPES == ("sea_water", "fresh_water", "wet_ground", "medium_dry_ground", "very_dry_ground")
