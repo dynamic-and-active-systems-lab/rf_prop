@@ -1,0 +1,75 @@
+"""The interface contract, as a test. Owned by the coordinator; tasks never edit it.
+
+Checks that every public function in docs/INTERFACES.md exists with exactly the agreed argument
+names, in order. Passes for stubs and must keep passing once a module is implemented. If a task
+believes a signature is wrong, it says so in its report (docs/reports/) instead of changing it.
+"""
+
+import inspect
+
+import pytest
+
+from uavrt_sim.models import antenna, blend, geometry, link, rng, scenario, terrain, terrain_model, tworay
+
+CONTRACT = {
+    geometry: {
+        "geodetic_to_enu": ["lat_deg", "lon_deg", "amsl_m", "origin"],
+        "enu_to_geodetic": ["east_m", "north_m", "up_m", "origin"],
+        "ground_distance_m": ["lat1_deg", "lon1_deg", "lat2_deg", "lon2_deg"],
+        "azimuth_deg": ["lat1_deg", "lon1_deg", "lat2_deg", "lon2_deg"],
+        "look_angles": ["observer", "target"],
+        "body_to_enu": ["attitude"],
+    },
+    terrain: {
+        "ensure_dem": ["site"],
+        "terrain_profile": ["dem", "tag_lat_deg", "tag_lon_deg", "drone_lat_deg", "drone_lon_deg", "clutter", "spacing_m"],
+    },
+    tworay: {
+        "ground_constants": ["ground_type", "frequency_hz"],
+        "reflection_coefficient": ["grazing_angle_deg", "frequency_hz", "ground", "polarization"],
+        "two_ray": [
+            "tx_height_agl_m", "rx_height_agl_m", "ground_distance_m", "frequency_hz",
+            "ground", "polarization", "tx_amplitude_gain", "rx_amplitude_gain",
+        ],
+    },
+    terrain_model: {
+        "terrain_loss": [
+            "profile", "frequency_hz", "tx_height_agl_m", "rx_height_agl_m", "polarization",
+            "location_pct", "time_pct", "model",
+        ],
+    },
+    antenna: {
+        "isotropic": [],
+        "half_wave_dipole": [],
+        "short_dipole": [],
+        "load_pattern_csv": ["path"],
+        "antenna_axes_enu": ["mount", "attitude", "swing_tilt_deg", "swing_azimuth_deg"],
+        "gain_toward": ["pattern", "axes_enu", "direction_east", "direction_north", "direction_up"],
+    },
+    blend: {
+        "blend_weight": ["ground_distance_m", "start_m", "end_m"],
+        "blend_loss_db": ["near_loss_db", "far_loss_db", "ground_distance_m", "start_m", "end_m"],
+    },
+    rng: {"stream": ["seed", "name"]},
+    scenario: {"load_site": ["path"], "load_scenario": ["path"]},
+    link: {"received_power": ["scenario", "tag", "drone", "attitude"]},
+}
+
+CASES = [(mod, name, params) for mod, funcs in CONTRACT.items() for name, params in funcs.items()]
+
+
+@pytest.mark.parametrize("mod,name,params", CASES, ids=[f"{m.__name__.split('.')[-1]}.{n}" for m, n, _ in CASES])
+def test_signature(mod, name, params):
+    fn = getattr(mod, name, None)
+    assert fn is not None, f"{mod.__name__}.{name} is missing"
+    assert list(inspect.signature(fn).parameters) == params
+
+
+def test_dem_methods():
+    assert list(inspect.signature(terrain.Dem.from_site).parameters) == ["site"]
+    assert list(inspect.signature(terrain.Dem.elevation_amsl_m).parameters) == ["self", "lat_deg", "lon_deg"]
+    assert isinstance(inspect.getattr_static(terrain.Dem, "resolution_m"), property)
+
+
+def test_ground_types_unchanged():
+    assert tworay.GROUND_TYPES == ("sea_water", "fresh_water", "wet_ground", "medium_dry_ground", "very_dry_ground")
