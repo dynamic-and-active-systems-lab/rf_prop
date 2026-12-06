@@ -12,9 +12,10 @@ import numpy as np
 import pytest
 import rasterio
 from pyproj import Transformer
+from rasterio.enums import MaskFlags
 from rasterio.transform import Affine
 
-from uavrt_sim.models import geometry, terrain
+from uavrt_sim.models import geometry, scenario, terrain
 from uavrt_sim.models.scenario import Bounds, ElevationSource, SiteSpec
 from uavrt_sim.models.types import ClutterSpec, GeoPoint
 
@@ -34,7 +35,7 @@ def write_tif(path, values, x0, y0, dx, dy, crs, nodata=None, dtype="float64"):
     return path
 
 
-def make_site(folder, sources, bounds, default=None):
+def make_site(folder, sources, bounds, default=None, data_folder=None):
     return SiteSpec(
         name="synthetic",
         folder=Path(folder),
@@ -45,6 +46,7 @@ def make_site(folder, sources, bounds, default=None):
         ground_type="wet_ground",
         ground=None,
         clutter=None,
+        data_folder=None if data_folder is None else Path(data_folder),
     )
 
 
@@ -228,6 +230,205 @@ def test_file_with_contradicting_vertical_datum_raises(tmp_path):
         terrain.ensure_dem(site, ["c"])
 
 
+# --- sources made of many tiles (glob patterns) -------------------------------------------------
+
+# A tilted plane in UTM zone 30N (WGS84, so no shift grids are needed) around the Cumbria bounds,
+# cut into tiles the way national lidar is: 10 m posts, tiles meeting without shared posts.
+UTM = "EPSG:32630"
+UTM_PLANE = plane(50.0, 0.01, -0.02)  # meters, of easting and northing from the grid's first post
+TILE_BOUNDS = Bounds(54.40, 54.46, -3.01, -2.92)
+_TO_UTM = Transformer.from_crs("EPSG:4326", UTM, always_xy=True)
+
+
+def utm_origin(d=10.0):
+    e0, n0 = _TO_UTM.transform(-3.03, 54.475)
+    return math.floor(e0 / d) * d, math.ceil(n0 / d) * d
+
+
+def write_utm_tiles(folder, col_edges, row_edges, d=10.0, skip=(), shift_posts=(0.0, 0.0), prefix="t"):
+    """Tiles of UTM_PLANE. Tile (i, j) holds post rows row_edges[i]:row_edges[i + 1] and columns
+    col_edges[j]:col_edges[j + 1] of one grid starting at utm_origin(). shift_posts moves every
+    post by that many posts in (east, north), off the common grid. Returns the paths written."""
+    e0, n0 = utm_origin(d)
+    se, sn = shift_posts
+    paths = []
+    for i in range(len(row_edges) - 1):
+        for j in range(len(col_edges) - 1):
+            if (i, j) in skip:
+                continue
+            c = np.arange(col_edges[j], col_edges[j + 1]) + se
+            r = np.arange(row_edges[i], row_edges[i + 1]) - sn
+            ee, nn = np.meshgrid(e0 + d * c, n0 - d * r)
+            path = folder / f"{prefix}_{i}{j}.tif"
+            paths.append(write_tif(path, UTM_PLANE(ee - e0, nn - n0), e0 + d * c[0], n0 - d * r[0], d, -d, UTM))
+    return paths
+
+
+def utm_xy(lat, lon):
+    x, y = _TO_UTM.transform(lon, lat)
+    e0, n0 = utm_origin()
+    return np.asarray(x) - e0, np.asarray(y) - n0
+
+
+COLS = [0, 300, 600, 850]  # 850 posts at 10 m reach past the bounds plus 1 km on every side
+ROWS = [0, 400, 850]
+
+
+def test_glob_of_tiles_is_one_source_exact_across_edges(tmp_path):
+    """Six tiles on one grid, read through a glob pattern, behave as one grid: exact on a plane
+    everywhere, including between the last post of one tile and the first of the next."""
+    write_utm_tiles(tmp_path / "lidar", COLS, ROWS)
+    src = file_source("lidar", tmp_path / "lidar" / "*.tif")
+    site = make_site(tmp_path, [src], TILE_BOUNDS)
+    assert len(terrain.ensure_dem(site, ["lidar"])) == 6
+    dem = terrain.Dem.from_site(site, ["lidar"])
+    assert len(dem._sources[0].parts) == 1  # mosaicked onto one grid
+    assert dem.resolution_m == pytest.approx(10.0)
+
+    rng = np.random.default_rng(3)
+    lat = rng.uniform(54.40, 54.46, 400)
+    lon = rng.uniform(-3.01, -2.92, 400)
+    # Points on every tile edge: halfway between the posts either side of it, along its length.
+    e0, n0 = utm_origin()
+    from_utm = Transformer.from_crs(UTM, "EPSG:4326", always_xy=True)
+    edge_x = [e0 + 10.0 * (c - 0.5) for c in COLS[1:-1]]
+    edge_y = [n0 - 10.0 * (r - 0.5) for r in ROWS[1:-1]]
+    ys = np.linspace(n0 - 10.0 * 200, n0 - 10.0 * 650, 50)
+    xs = np.linspace(e0 + 10.0 * 200, e0 + 10.0 * 650, 50)
+    pts = [from_utm.transform(np.full_like(ys, x), ys) for x in edge_x] + [from_utm.transform(xs, np.full_like(xs, y)) for y in edge_y]
+    lon = np.concatenate([lon] + [np.asarray(p[0]) for p in pts])
+    lat = np.concatenate([lat] + [np.asarray(p[1]) for p in pts])
+    np.testing.assert_allclose(dem.elevation_amsl_m(lat, lon), UTM_PLANE(*utm_xy(lat, lon)), rtol=0, atol=1e-7)
+    assert set(dem.source_name(lat, lon)) == {"lidar"}
+
+
+def test_gap_between_tiles_falls_through_to_next_source(tmp_path):
+    """With one tile missing, points in the hole (or within one post of it) come from the next
+    source; the rest come from the tiles."""
+    write_utm_tiles(tmp_path / "lidar", COLS, ROWS, skip={(0, 1)})
+    behind = write_tif(tmp_path / "behind.tif", np.full((200, 200), -5.0), -3.05, 54.50, 0.001, -0.001, "EPSG:4326")
+    site = make_site(tmp_path, [file_source("lidar", tmp_path / "lidar" / "*.tif"), file_source("behind", behind)], TILE_BOUNDS)
+    dem = terrain.Dem.from_site(site, ["lidar", "behind"])
+    rng = np.random.default_rng(4)
+    lat = rng.uniform(54.40, 54.46, 2000)
+    lon = rng.uniform(-3.01, -2.92, 2000)
+    x, y = utm_xy(lat, lon)
+    fc, fr = x / 10.0, -y / 10.0  # post column and row; rows run south
+    in_hole = (fr < ROWS[1]) & (fc > COLS[1] - 1) & (fc < COLS[2])  # one or more posts missing
+    assert in_hole.any() and (~in_hole).any()
+    h = dem.elevation_amsl_m(lat, lon)
+    np.testing.assert_allclose(h[~in_hole], UTM_PLANE(*utm_xy(lat[~in_hole], lon[~in_hole])), rtol=0, atol=1e-7)
+    np.testing.assert_allclose(h[in_hole], -5.0, rtol=0, atol=1e-12)
+    names = np.array(dem.source_name(lat, lon))
+    np.testing.assert_array_equal(names == "behind", in_hole)
+    # Without anything behind it, the hole is not covered.
+    with pytest.raises(ValueError, match="not covered"):
+        terrain.Dem.from_site(site, ["lidar"]).elevation_amsl_m(lat[in_hole][:1], lon[in_hole][:1])
+
+
+def test_tiles_on_different_grids_are_looked_up_in_turn(tmp_path):
+    """Tiles off each other's grid (shifted by half a post, or in another CRS) each form a grid of
+    their own. Each is exact inside itself; between two of them, a point needing posts from both
+    is not covered."""
+    folder = tmp_path / "mixed"
+    write_utm_tiles(folder, [0, 300], [0, 850], prefix="a")  # west: on the grid
+    write_utm_tiles(folder, [300, 600], [0, 850], shift_posts=(0.5, 0.0), prefix="b")  # middle: half a post east
+    # East: a latitude-longitude tile of GEO_PLANE, starting well east of the UTM tiles.
+    dx = dy = 1.0 / 3600.0
+    lon = -2.94 + dx * np.arange(250)
+    lat = 54.47 - dy * np.arange(300)
+    lo, la = np.meshgrid(lon, lat)
+    write_tif(folder / "c_geo.tif", GEO_PLANE(lo + 3.0, la - 54.0), -2.94, 54.47, dx, -dy, "EPSG:4326")
+    site = make_site(tmp_path, [file_source("mixed", folder / "*.tif")], TILE_BOUNDS)
+    dem = terrain.Dem.from_site(site, ["mixed"])
+    assert len(dem._sources[0].parts) == 3
+
+    from_utm = Transformer.from_crs(UTM, "EPSG:4326", always_xy=True)
+    e0, n0 = utm_origin()
+    y = n0 - 10.0 * 400.25
+    for fc in (100.3, 298.9):  # inside a (columns below about 80 are west of the site plus 1 km)
+        lo1, la1 = from_utm.transform(e0 + 10.0 * fc, y)
+        assert float(dem.elevation_amsl_m(la1, lo1)) == pytest.approx(float(UTM_PLANE(*utm_xy(la1, lo1))), abs=1e-7)
+    for fc in (300.5, 300.9, 450.0, 599.4):  # inside b, whose posts sit at 300.5, 301.5, ...
+        lo1, la1 = from_utm.transform(e0 + 10.0 * fc, y)
+        assert float(dem.elevation_amsl_m(la1, lo1)) == pytest.approx(float(UTM_PLANE(*utm_xy(la1, lo1))), abs=1e-7)
+    lo1, la1 = from_utm.transform(e0 + 10.0 * 300.0, y)  # a's last post is 299, b's first 300.5
+    with pytest.raises(ValueError, match="not covered"):
+        dem.elevation_amsl_m(la1, lo1)
+    la2, lo2 = 54.43, -2.93  # inside c
+    assert float(dem.elevation_amsl_m(la2, lo2)) == pytest.approx(GEO_PLANE(lo2 + 3.0, la2 - 54.0), abs=1e-8)
+    assert dem.resolution_m == pytest.approx(30.9, abs=0.1)  # the coarsest: c's 1 arc second of latitude
+
+
+def test_overlapping_tiles_keep_the_first_files_posts(tmp_path):
+    """Where tiles on one grid overlap, the first file (by path) wins, except where it has no data."""
+    d = 0.001
+    first = np.full((80, 80), 1.0)  # columns 0 to 79
+    first[30:50, 65:75] = np.nan
+    write_tif(tmp_path / "t" / "a.tif", first, -3.02, 54.47, d, -d, "EPSG:4326", nodata=np.nan)
+    # Columns 60 to 179 of the same grid; the site plus 1 km reaches column 115.
+    write_tif(tmp_path / "t" / "b.tif", np.full((80, 120), 2.0), -3.02 + 60 * d, 54.47, d, -d, "EPSG:4326")
+    site = make_site(tmp_path, [file_source("t", tmp_path / "t" / "*.tif")], Bounds(54.40, 54.46, -3.01, -2.92))
+    dem = terrain.Dem.from_site(site, ["t"])
+    assert len(dem._sources[0].parts) == 1
+    lat = 54.47 - d * 40
+    assert float(dem.elevation_amsl_m(lat, -3.02 + d * 20)) == 1.0  # a only
+    assert float(dem.elevation_amsl_m(lat, -3.02 + d * 61.5)) == 1.0  # both: a wins
+    assert float(dem.elevation_amsl_m(lat, -3.02 + d * 70)) == 2.0  # a's hole, filled from b
+    assert float(dem.elevation_amsl_m(lat, -3.02 + d * 100)) == 2.0  # b only
+
+
+def test_no_data_from_nodata_value_and_from_an_internal_mask(tmp_path):
+    """Tiles mark missing posts with a nodata value or with an internal mask; both are no data."""
+    d = 0.001
+    z = np.full((80, 80), 7.0)
+    z[30:50, 30:50] = -32768.0
+    write_tif(tmp_path / "t" / "a_nodata.tif", z, -3.02, 54.47, d, -d, "EPSG:4326", nodata=-32768.0, dtype="int16")
+    path = write_tif(tmp_path / "t" / "b_mask.tif", np.full((80, 80), 9.0), -3.02 + 80 * d, 54.47, d, -d, "EPSG:4326", dtype="float32")
+    with rasterio.open(path, "r+") as ds:
+        mask = np.full((80, 80), 255, dtype=np.uint8)
+        mask[30:50, 30:50] = 0
+        ds.write_mask(mask)
+    with rasterio.open(path) as ds:  # the two tiles take the two different no-data paths
+        assert MaskFlags.per_dataset in ds.mask_flag_enums[0]
+    with rasterio.open(tmp_path / "t" / "a_nodata.tif") as ds:
+        assert ds.mask_flag_enums[0] == [MaskFlags.nodata]
+    site = make_site(tmp_path, [file_source("t", tmp_path / "t" / "*.tif")], Bounds(54.40, 54.46, -3.01, -2.92))
+    dem = terrain.Dem.from_site(site, ["t"])
+    lat = 54.47 - d * 40
+    assert float(dem.elevation_amsl_m(lat, -3.02 + d * 10)) == 7.0
+    assert float(dem.elevation_amsl_m(lat, -3.02 + d * 90)) == 9.0
+    for col in (40, 120):  # inside each tile's missing block
+        with pytest.raises(ValueError, match="not covered"):
+            dem.elevation_amsl_m(lat, -3.02 + d * col)
+
+
+@pytest.mark.parametrize("make_folder", [True, False], ids=["empty-folder", "no-folder"])
+def test_pattern_matching_nothing_is_the_missing_file_error(tmp_path, make_folder):
+    folder = tmp_path / "data" / "ea_lidar_dtm_1m"
+    if make_folder:
+        folder.mkdir(parents=True)
+        (folder / "NY30sw_DTM_1m.tif.aux.xml").write_text("<not a tile/>")
+    site = make_site(tmp_path, [file_source("ea", folder / "*.tif", datum="odn")], TILE_BOUNDS)
+    for call in (terrain.ensure_dem, terrain.Dem.from_site):
+        with pytest.raises(FileNotFoundError) as e:
+            call(site, ["ea"])
+        msg = str(e.value)
+        assert str(folder) in msg and "'*.tif'" in msg and "Environment Agency" in msg
+
+
+def test_site_file_glob_is_read_from_the_data_folder(tmp_path, monkeypatch):
+    """The Cumbria site file's lidar pattern resolves inside $UAVRT_SIM_DATA, and every tile is found."""
+    monkeypatch.setenv(scenario.DATA_DIR_ENV, str(tmp_path))
+    site = scenario.load_site(Path(__file__).resolve().parents[1] / "sites" / "cumbria-ambleside" / "site.yaml")
+    assert site.data_folder == tmp_path.resolve() / "cumbria-ambleside"
+    write_utm_tiles(site.data_folder / "ea_lidar_dtm_1m", COLS, ROWS)
+    spec = next(s for s in site.elevation_sources if s.name == "ea_lidar_dtm_1m")
+    paths = terrain._file_paths(spec, site)
+    assert [p.name for p in paths] == sorted(f"t_{i}{j}.tif" for i in range(2) for j in range(3))
+    assert all(p.parent == site.data_folder / "ea_lidar_dtm_1m" for p in paths)
+
+
 # --- GLO-30 tiles (synthetic, placed in the cache so nothing is downloaded) ----------------------
 
 
@@ -276,6 +477,29 @@ def test_glo30_latitude_band_seam(tmp_path):
     lat = np.linspace(49.9, 50.1, 2001)
     lon = np.full_like(lat, 5.4321)
     np.testing.assert_allclose(dem.elevation_amsl_m(lat, lon), fn(lon, lat), atol=1e-9)
+
+
+def test_glo30_cache_goes_to_the_data_folder(tmp_path):
+    """With a data folder, GLO-30 tiles are cached in <data folder>/glo30/; without one (a site built
+    by hand), in <site folder>/dem/. Tiles placed in the data folder are found and nothing is
+    downloaded or written next to the site file."""
+    fn = plane(300.0, 50.0, 20.0)
+    data = tmp_path / "data" / "synthetic"
+    for la, lo in [(54, -4), (54, -3)]:
+        write_glo30_tile(data / "glo30", la, lo, 1.5, fn)
+    bounds = Bounds(54.40, 54.46, -3.05, -2.95)
+    site = make_site(
+        tmp_path / "site", [ElevationSource("glo30", "copernicus_glo30", None, "egm2008", "surface")], bounds, data_folder=data
+    )
+    assert terrain._glo30_folder(site) == data / "glo30"
+    paths = terrain.ensure_dem(site, ["glo30"])
+    assert sorted(p.name for p in paths) == sorted(f"{terrain.glo30_tile_id(54, lo)}.tif" for lo in (-4, -3))
+    assert all(p.parent == data / "glo30" for p in paths)
+    dem = terrain.Dem.from_site(site, ["glo30"])
+    # The GLO-30 mosaic holds float32, as the real tiles do: about 1e-4 m of rounding at 1,239 m.
+    assert float(dem.elevation_amsl_m(54.43, -3.0)) == pytest.approx(fn(-3.0, 54.43), abs=1e-3)
+    assert not (tmp_path / "site").exists()
+    assert terrain._glo30_folder(glo30_site(tmp_path / "site", bounds)) == tmp_path / "site" / "dem"
 
 
 def test_glo30_tiles_needed():
@@ -428,3 +652,35 @@ def test_datum_conversion_uses_the_geoid_grids(tmp_path, datum, crs, lat, lon):
     assert abs(n_national) > 10 and abs(n_egm) > 10  # really looked up, not a zero fallback
     assert h == pytest.approx(expected, abs=0.01)
     assert abs(h - 100.0) < 2.0
+
+
+@pytest.mark.network
+@pytest.mark.parametrize(
+    "site_name,lidar,n_files",
+    [("ponui", "linz_lidar_dem_1m", 4), ("cumbria-ambleside", "ea_lidar_dtm_1m", 6)],
+    ids=["ponui", "cumbria"],
+)
+def test_real_lidar_in_the_data_folder(site_name, lidar, n_files):
+    """Each site's lidar, read through its real site file from the shared data folder, opens as
+    one mosaicked 1 m grid that covers the reference point. Skipped where the files are not in
+    place (they are fetched by hand). Network: it may download GLO-30 and PROJ's datum grids.
+
+    The lidar and GLO-30 must agree at the reference point within 30 m. That is a check for gross
+    errors only (a datum applied twice or not at all is about 50 m at both sites, the geoid's
+    height above the ellipsoid); the canopy alone puts GLO-30 up to about 19 m above bare earth
+    (99th percentile at Ponui, task w1-1).
+    """
+    site = scenario.load_site(Path(__file__).resolve().parents[1] / "sites" / site_name / "site.yaml")
+    spec = next(s for s in site.elevation_sources if s.name == lidar)
+    try:
+        paths = terrain._file_paths(spec, site)
+    except FileNotFoundError:
+        pytest.skip(f"{spec.path} is not in place")
+    assert len(paths) == n_files
+    dem = terrain.Dem.from_site(site, [lidar])
+    assert len(dem._sources[0].parts) == 1
+    assert dem.resolution_m == pytest.approx(1.0)
+    ref = site.reference
+    h = float(dem.elevation_amsl_m(ref.lat_deg, ref.lon_deg))
+    g = float(terrain.Dem.from_site(site, ["glo30"]).elevation_amsl_m(ref.lat_deg, ref.lon_deg))
+    assert abs(g - h) < 30.0
