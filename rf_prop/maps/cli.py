@@ -1,0 +1,139 @@
+"""The prefetch, volume, section and export subcommands of `uavrt-sim` (dispatched by uavrt_sim/cli.py).
+
+main(argv) takes the whole argument list, subcommand first, as uavrt_sim/cli.py passes it.
+Output files go to data_dir()/runs/<scenario name>/<UTC time>/ (docs/INTERFACES.md section 7),
+outside the repository. Messages for the person running the command go to standard output;
+progress goes to the log.
+"""
+
+from __future__ import annotations
+
+import argparse
+import logging
+import sys
+import time
+from pathlib import Path
+
+from ..io import signal_files
+from ..models.scenario import data_dir, load_scenario
+from . import export as export_mod
+from . import prefetch as prefetch_mod
+from . import provenance
+from . import volume as volume_mod
+
+
+def _floats(text: str) -> list[float]:
+    try:
+        return [float(v) for v in text.replace(" ", "").split(",") if v]
+    except ValueError as e:
+        raise argparse.ArgumentTypeError(f"expected comma-separated numbers, got {text!r}") from e
+
+
+def _lat_lon(text: str) -> tuple[float, float]:
+    v = _floats(text)
+    if len(v) != 2:
+        raise argparse.ArgumentTypeError(f"expected LAT,LON in degrees, got {text!r}")
+    return v[0], v[1]
+
+
+def run_folder(scenario_name: str) -> Path:
+    stamp = provenance.utc_now().strftime("%Y%m%dT%H%M%SZ")
+    return data_dir() / "runs" / scenario_name / stamp
+
+
+def _parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="uavrt-sim", description="Signal volumes, cross-sections and map exports.")
+    p.add_argument("-v", "--verbose", action="store_true", help="log progress and model details")
+    sub = p.add_subparsers(dest="command", required=True)
+
+    pf = sub.add_parser("prefetch", help="download everything a site needs, then check it opens offline",
+                        description="Download every elevation tile and PROJ grid that a scenario's elevation sources "
+                        "(or, for a site file, all of the site's sources) need, then open them again with the "
+                        "network blocked to prove nothing is missing.")
+    pf.add_argument("file", help="a scenario file or a site file")
+
+    heights_help = f"drone antenna heights above the ground below it, comma-separated (default {','.join(f'{h:g}' for h in volume_mod.DEFAULT_HEIGHTS_AGL_M)})"
+    vo = sub.add_parser("volume", help="compute a signal volume for a scenario",
+                        description="Evaluate the link model on a grid around every tag, at several heights above "
+                        "the ground, drone level and heading north, and write a signal volume file.")
+    vo.add_argument("scenario", help="scenario file")
+    vo.add_argument("--spacing-m", type=float, default=volume_mod.DEFAULT_SPACING_M,
+                    help=f"grid spacing, meters (default {volume_mod.DEFAULT_SPACING_M:g})")
+    vo.add_argument("--heights-m", type=_floats, default=list(volume_mod.DEFAULT_HEIGHTS_AGL_M), help=heights_help)
+    vo.add_argument("--extent-m", type=float, default=volume_mod.DEFAULT_EXTENT_M,
+                    help=f"side of the square computed around each tag, meters (default {volume_mod.DEFAULT_EXTENT_M:g})")
+    vo.add_argument("--components", action="store_true",
+                    help="also store the near and far losses, the blend weight and the antenna gain")
+    vo.add_argument("--workers", type=int, default=volume_mod.default_workers(),
+                    help=f"processes to use (default {volume_mod.default_workers()}, every core but two)")
+    vo.add_argument("--out", type=Path, help="write here instead of data_dir()/runs/<scenario>/<UTC time>/signal_volume.nc")
+
+    se = sub.add_parser("section", help="compute a signal cross-section along a line from a tag",
+                        description="Evaluate the link model along a line starting at a tag, with the terrain "
+                        "profile under it, and write a signal section file.")
+    se.add_argument("scenario", help="scenario file")
+    se.add_argument("--tag", help="tag id (default: the scenario's first tag)")
+    se.add_argument("--to", type=_lat_lon, metavar="LAT,LON", help="end of the line, degrees")
+    se.add_argument("--azimuth-deg", type=float, help="direction of the line, degrees clockwise from true north")
+    se.add_argument("--length-m", type=float, help="length of the line, meters (with --azimuth-deg)")
+    se.add_argument("--spacing-m", type=float, default=volume_mod.DEFAULT_SECTION_SPACING_M,
+                    help=f"point spacing, meters, at most {volume_mod.SECTION_MAX_SPACING_M:g} (default {volume_mod.DEFAULT_SECTION_SPACING_M:g})")
+    se.add_argument("--heights-m", type=_floats, default=list(volume_mod.DEFAULT_HEIGHTS_AGL_M), help=heights_help)
+    se.add_argument("--components", action="store_true",
+                    help="also store the near and far losses, the blend weight and the antenna gain")
+    se.add_argument("--out", type=Path, help="write here instead of data_dir()/runs/<scenario>/<UTC time>/signal_section_<tag>.nc")
+
+    ex = sub.add_parser("export", help="write GeoTIFF and KMZ slices of a volume",
+                        description="Write a GeoTIFF for each tag at each height (or the one asked for) and one KMZ "
+                        "for Google Earth, from a signal volume file. Nothing is recomputed.")
+    ex.add_argument("volume", type=Path, help="signal volume file (.nc)")
+    ex.add_argument("--height-m", type=float, help="only this height (one of the volume's heights)")
+    ex.add_argument("--out-dir", type=Path, help="default: an export folder beside the volume file")
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = _parser().parse_args(list(sys.argv[1:] if argv is None else argv))
+    # Progress from this package always; model details only with --verbose.
+    logging.basicConfig(level=logging.INFO if args.verbose else logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
+    logging.getLogger("uavrt_sim.maps").setLevel(logging.INFO)
+
+    if args.command == "prefetch":
+        result = prefetch_mod.prefetch(args.file)
+        print("\n".join(result.lines()))
+        return 0
+
+    if args.command == "volume":
+        sc = load_scenario(args.scenario)
+        t0 = time.perf_counter()
+        ds = volume_mod.compute_volume(sc, spacing_m=args.spacing_m, heights_agl_m=args.heights_m, extent_m=args.extent_m,
+                                       components=args.components, workers=args.workers)
+        dt = time.perf_counter() - t0
+        out = args.out or run_folder(sc.name) / "signal_volume.nc"
+        signal_files.write(ds, out)
+        n = int(ds.attrs["link_evaluations"])
+        print(f"wrote {out}")
+        print(f"{n} link evaluations in {dt:.1f} s with {args.workers} process(es) "
+              f"({1e3 * dt / max(n, 1):.2f} ms each, wall clock); {ds.attrs['points_not_evaluated']} not evaluated (NaN)")
+        return 0
+
+    if args.command == "section":
+        sc = load_scenario(args.scenario)
+        tag = args.tag or sc.tags[0].id
+        if (args.to is None) == (args.azimuth_deg is None and args.length_m is None):
+            print("uavrt-sim section: give either --to LAT,LON or both --azimuth-deg and --length-m", file=sys.stderr)
+            return 2
+        ds = volume_mod.compute_section(sc, tag, to_lat_lon=args.to, azimuth_deg=args.azimuth_deg, length_m=args.length_m,
+                                        spacing_m=args.spacing_m, heights_agl_m=args.heights_m, components=args.components)
+        out = args.out or run_folder(sc.name) / f"signal_section_{tag}.nc"
+        signal_files.write(ds, out)
+        print(f"wrote {out}")
+        print(f"{ds.sizes['along']} points over {ds.attrs['length_m']:.0f} m at azimuth {ds.attrs['azimuth_deg']:.1f} deg; "
+              f"{ds.attrs['points_not_evaluated']} not evaluated (NaN)")
+        return 0
+
+    if args.command == "export":
+        paths = export_mod.export(args.volume, args.out_dir, args.height_m)
+        print("\n".join(f"wrote {p}" for p in paths))
+        return 0
+    return 2
