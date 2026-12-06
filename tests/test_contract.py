@@ -56,6 +56,7 @@ CONTRACT = {
         "load_scenario": ["path"],
         "elevation_order": ["scenario"],
         "with_elevation": ["scenario", "names"],
+        "data_dir": [],
     },
     link: {"received_power": ["scenario", "tag", "drone", "attitude"]},
 }

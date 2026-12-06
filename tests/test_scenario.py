@@ -48,4 +48,16 @@ def test_site_default_used_when_scenario_does_not_choose(tmp_path):
     assert elevation_order(s) == ("ea_lidar_dtm_1m", "glo30")
     assert elevation_order(with_elevation(s, ["glo30"])) == ("glo30",)
     lidar = s.site.elevation_sources[1]
-    assert lidar.vertical_datum == "odn" and lidar.path.name == "ea_lidar_dtm_1m.tif"
+    assert lidar.vertical_datum == "odn" and lidar.path.name == "*.tif"
+    assert lidar.path.parent == s.site.data_folder / "ea_lidar_dtm_1m"
+    assert s.site.refractivity_lapse_n_units_per_km == 40.4
+
+
+def test_data_dir_follows_environment(monkeypatch, tmp_path):
+    from uavrt_sim.models.scenario import data_dir, load_site
+
+    monkeypatch.setenv("UAVRT_SIM_DATA", str(tmp_path))
+    assert data_dir() == tmp_path.resolve()
+    site = load_site(ROOT / "sites" / "ponui" / "site.yaml")
+    assert site.data_folder == tmp_path.resolve() / "ponui"
+    assert site.elevation_sources[1].path == tmp_path.resolve() / "ponui" / "linz_lidar_dem_1m" / "*.tif"
