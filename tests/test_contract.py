@@ -21,7 +21,7 @@ CONTRACT = {
         "body_to_enu": ["attitude"],
     },
     terrain: {
-        "ensure_dem": ["site"],
+        "ensure_dem": ["site", "source_names"],
         "terrain_profile": ["dem", "tag_lat_deg", "tag_lon_deg", "drone_lat_deg", "drone_lon_deg", "clutter", "spacing_m"],
     },
     tworay: {
@@ -51,7 +51,12 @@ CONTRACT = {
         "blend_loss_db": ["near_loss_db", "far_loss_db", "ground_distance_m", "start_m", "end_m"],
     },
     rng: {"stream": ["seed", "name"]},
-    scenario: {"load_site": ["path"], "load_scenario": ["path"]},
+    scenario: {
+        "load_site": ["path"],
+        "load_scenario": ["path"],
+        "elevation_order": ["scenario"],
+        "with_elevation": ["scenario", "names"],
+    },
     link: {"received_power": ["scenario", "tag", "drone", "attitude"]},
 }
 
@@ -66,8 +71,9 @@ def test_signature(mod, name, params):
 
 
 def test_dem_methods():
-    assert list(inspect.signature(terrain.Dem.from_site).parameters) == ["site"]
+    assert list(inspect.signature(terrain.Dem.from_site).parameters) == ["site", "source_names"]
     assert list(inspect.signature(terrain.Dem.elevation_amsl_m).parameters) == ["self", "lat_deg", "lon_deg"]
+    assert list(inspect.signature(terrain.Dem.source_name).parameters) == ["self", "lat_deg", "lon_deg"]
     assert isinstance(inspect.getattr_static(terrain.Dem, "resolution_m"), property)
 
 
