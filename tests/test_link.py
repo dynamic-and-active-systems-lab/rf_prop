@@ -1,7 +1,7 @@
 """Tests for models/link.py, the received-power combination. Owned by the coordinator.
 
-The drone antenna module (task w1-4) is not merged yet, so these tests replace the antenna with
-an isotropic one. Tests with the real patterns are added when it lands.
+Most tests use the isotropic drone antenna, so the propagation parts are checked on their own;
+test_dipole_null_and_offset_peak uses the real half-wave dipole.
 """
 
 import math
@@ -31,17 +31,14 @@ F_HZ = 173.3e6
 LEVEL = Attitude(0.0, 0.0, 0.0)
 
 
-@pytest.fixture(autouse=True)
-def isotropic_drone_antenna(monkeypatch):
-    monkeypatch.setattr(link, "_pattern", lambda name: None)
-    monkeypatch.setattr(link, "_rx_gain_dbi", lambda pattern, mount, attitude, e, n, u: np.zeros(np.shape(e)))
-
-
-def flat_site(tmp_path: Path, height_m=100.0, surface="bare_earth", clutter=None) -> SiteSpec:
+def flat_site(tmp_path: Path, height_m=100.0, surface="bare_earth", clutter=None, slope_east=0.0) -> SiteSpec:
+    """A synthetic site: level at height_m, or rising eastward by slope_east (rise over run)."""
     d = 1.0 / 3600.0
     n = 1200
     west, north = LON0 - 0.15, LAT0 + 0.15
-    values = np.full((n, n), height_m, dtype="float32")
+    lon = west + (np.arange(n) + 0.5) * d
+    east_m = (lon - LON0) * 111_320.0 * math.cos(math.radians(LAT0))
+    values = np.tile(height_m + slope_east * east_m, (n, 1)).astype("float32")
     tmp_path.mkdir(parents=True, exist_ok=True)
     path = tmp_path / "flat.tif"
     with rasterio.open(path, "w", driver="GTiff", width=n, height=n, count=1, dtype="float32",
@@ -151,3 +148,55 @@ def test_far_model_skipped_when_drone_is_on_the_ground(tmp_path):
     r = link.Link(sc).received_power(tag, drone_at(800.0, 0.5), LEVEL)
     assert "far_unavailable" in r.notes and r.blend_weight == 0.0
     assert r.blended_loss_db == r.near_loss_db
+
+
+def test_slope_has_no_jumps_and_matches_tilted_two_ray(tmp_path):
+    """On a uniform 15% slope, a drone 10 m above the ground anywhere near the tag must not fall
+    below the near model's plane (the 50 dB steps task w2-1 found with a level plane)."""
+    slope = 0.15
+    sc, tag = scenario(flat_site(tmp_path, slope_east=slope))
+    lk = link.Link(sc)
+    angles = np.radians(np.arange(0, 360, 10))
+    powers = []
+    for a in angles:
+        d = 150.0
+        dr = drone_at(d, 0.0, azimuth_deg=math.degrees(a))
+        ground = float(lk.dem.elevation_amsl_m(dr.lat_deg, dr.lon_deg))
+        r = lk.received_power(tag, GeoPoint(dr.lat_deg, dr.lon_deg, ground + 10.0), LEVEL)
+        assert "near_rx_height_clamped_from_m" not in r.notes
+        powers.append(r.received_power_dbm)
+    steps = np.abs(np.diff(np.r_[powers, powers[0]]))
+    assert steps.max() < 6.0
+    # Straight across the slope (north), the plane's tilt is zero along the path: level case.
+    dr = drone_at(150.0, 0.0, azimuth_deg=0.0)
+    g = float(lk.dem.elevation_amsl_m(dr.lat_deg, dr.lon_deg))
+    r = lk.received_power(tag, GeoPoint(dr.lat_deg, dr.lon_deg, g + 10.0), LEVEL)
+    assert abs(r.notes["near_plane_slope_deg"]) < 0.5
+
+
+def test_uphill_drone_uses_heights_above_the_slope(tmp_path):
+    """Uphill and downhill at the same height above the local ground give similar near losses;
+    with a level plane the downhill one was clamped to height 0."""
+    sc, tag = scenario(flat_site(tmp_path, slope_east=0.2))
+    lk = link.Link(sc)
+    out = {}
+    for name, az in (("uphill", 90.0), ("downhill", 270.0)):
+        dr = drone_at(120.0, 0.0, azimuth_deg=az)
+        g = float(lk.dem.elevation_amsl_m(dr.lat_deg, dr.lon_deg))
+        out[name] = lk.received_power(tag, GeoPoint(dr.lat_deg, dr.lon_deg, g + 20.0), LEVEL)
+    assert out["uphill"].notes["near_plane_slope_deg"] == pytest.approx(math.degrees(math.atan(0.2)), abs=0.5)
+    assert out["downhill"].notes["near_plane_slope_deg"] == pytest.approx(-math.degrees(math.atan(0.2)), abs=0.5)
+    assert abs(out["uphill"].near_loss_db - out["downhill"].near_loss_db) < 1.0
+
+
+def test_dipole_null_and_offset_peak(tmp_path):
+    from dataclasses import replace
+
+    from uavrt_sim.models.scenario import AntennaSpec
+
+    sc, tag = scenario(flat_site(tmp_path))
+    sc = replace(sc, receiver=replace(sc.receiver, antenna=AntennaSpec("half_wave_dipole", "hanging", 0.0)))
+    lk = link.Link(sc)
+    p = {d: lk.received_power(tag, drone_at(d, 40.0), LEVEL).received_power_dbm for d in (0.0, 10.0, 30.0)}
+    assert p[0.0] == -math.inf
+    assert p[30.0] > p[10.0]
