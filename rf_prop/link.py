@@ -13,10 +13,15 @@ The rules followed here are in docs/INTERFACES.md section 6. In short:
   antenna's gain toward the tag along the straight line.
 - A tag below 1 m: P.1812 is evaluated with the tag at 1 m, then corrected by the two-ray height
   gain between 1 m and the real height (INTERFACES section 6, rule 1).
-- Points of the profile whose height comes from a surface model (GLO-30) get clutter height 0.
+- The site's clutter goes on the far model's profile only when the scenario asks
+  (propagation.path_clutter, off by default); points whose height comes from a surface model
+  (GLO-30) then get clutter height 0.
+- Vegetation over the tag (TagSpec.cover) is a loss of its own, ITU-R P.833-10 equation (1)
+  along the direct path to the drone (models/cover.py; INTERFACES section 6, rule 9).
 - The two are blended by ground distance (models/blend.py). The far model is not evaluated where
   its weight is 0, nor with the drone straight above the tag.
-- received_power_dbm = eirp_dbm - polarization_loss_db - blended_loss_db - cable_loss_db.
+- received_power_dbm = eirp_dbm - polarization_loss_db - blended_loss_db - tag_cover_loss_db
+  - cable_loss_db.
 
 For many evaluations at one site (a map), build one Link and call Link.received_power, so the
 elevation data is opened once. The module-level received_power does that for a single call.
@@ -31,7 +36,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from . import antenna, geometry, terrain, terrain_model, tworay
+from . import antenna, cover, geometry, terrain, terrain_model, tworay
 from .blend import blend_weight
 from .scenario import PATTERN_NAMES, ScenarioSpec, TagSpec, elevation_order
 from .types import Attitude, GeoPoint, GroundConstants, TerrainProfile
@@ -77,6 +82,7 @@ class LinkResult:
     blended_loss_db: float
     polarization_loss_db: float
     cable_loss_db: float
+    tag_cover_loss_db: float = 0.0
     elevation_sources: tuple[str, ...] = ()
     notes: dict = field(default_factory=dict)
 
@@ -205,7 +211,10 @@ class Link:
 
         pol_db = tag.polarization_loss_max_db  # applied in full until phase 5 (DESIGN.md section 10)
         cable_db = sc.receiver.cable_loss_db
-        p_dbm = tag.eirp_dbm - pol_db - blended_db - cable_db
+        # Loss in the tag's cover along the direct path; the tag sees the drone at minus the
+        # drone's elevation angle (a flat earth over these distances).
+        cover_db = cover.cover_loss_db(tag.cover, f_hz, tag.height_agl_m, -el_deg)
+        p_dbm = tag.eirp_dbm - pol_db - blended_db - cover_db - cable_db
         return LinkResult(
             received_power_dbm=float(p_dbm),
             ground_distance_m=d_m,
@@ -224,6 +233,7 @@ class Link:
             blended_loss_db=float(blended_db),
             polarization_loss_db=pol_db,
             cable_loss_db=cable_db,
+            tag_cover_loss_db=float(cover_db),
             elevation_sources=sources,
             notes=notes,
         )
@@ -234,7 +244,7 @@ class Link:
         prop = self.scenario.propagation
         profile = terrain.terrain_profile(
             self.dem, tag.position.lat_deg, tag.position.lon_deg, rx_point.lat_deg, rx_point.lon_deg,
-            clutter=site.clutter, spacing_m=_spacing(d_m),
+            clutter=site.clutter if prop.path_clutter else None, spacing_m=_spacing(d_m),
         )
         profile = _zero_clutter_on_surface_points(profile, self._surface_sources)
         rx_agl_m = rx_point.amsl_m - float(profile.ground_amsl_m[-1])

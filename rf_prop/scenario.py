@@ -101,12 +101,32 @@ class SiteSpec:
 
 
 @dataclass(frozen=True)
+class TagCoverSpec:
+    """Vegetation over and around a tag, as ITU-R P.833-10 section 2.1 describes a terminal in
+    woodland (docs/INTERFACES.md section 6, rule 9). models/cover.py turns it into a loss.
+
+    canopy_height_m: height of the vegetation's top above the ground at the tag.
+    extent_m: how far the vegetation reaches from the tag horizontally; None for no limit
+      (extensive woodland). A bush over a tag is a few meters; a forest, None.
+    specific_attenuation_db_per_m: gamma in P.833-10 equation (1); None for the default.
+    max_attenuation_db: A_m in P.833-10 equation (1); None for the default, from equation (2).
+    """
+
+    canopy_height_m: float
+    extent_m: float | None = None
+    specific_attenuation_db_per_m: float | None = None
+    max_attenuation_db: float | None = None
+
+
+@dataclass(frozen=True)
 class TagSpec:
     """One tag as it really is (the truth), not as the operator configured it.
 
     eirp_dbm is the effective isotropic radiated power: transmit power plus antenna gain, the
     tag being treated as an isotropic radiator (DESIGN.md section 10).
     polarization_loss_max_db is the mismatch loss with a clear line of sight; 0 to ignore.
+    cover: vegetation over the tag, for the loss at the tag (INTERFACES section 6, rule 9); None
+    for a tag in the open. clutter is an older field that no model reads; use cover.
     extra holds the pulse and timing settings, which later waves read.
     """
 
@@ -119,6 +139,7 @@ class TagSpec:
     polarization_loss_max_db: float = 0.0
     clutter: ClutterSpec | None = None
     extra: dict = field(default_factory=dict)
+    cover: TagCoverSpec | None = None
 
 
 @dataclass(frozen=True)
@@ -142,6 +163,9 @@ class PropagationSpec:
 
     elevation: the site's elevation sources to use, in priority order: each point takes its
     height from the first source that covers it. Empty means the site's default_elevation.
+    path_clutter: whether the terrain model puts the site's clutter on the path's profile. Off by
+    default since December 2026: with the drone above, the path is mostly clear, and the cover
+    at the tag is its own loss (TagSpec.cover). On reproduces task w2-2's runs.
     """
 
     elevation: tuple[str, ...] = ()
@@ -150,6 +174,7 @@ class PropagationSpec:
     blend_end_m: float = 500.0
     location_pct: float = 50.0
     time_pct: float = 50.0
+    path_clutter: bool = False
 
 
 @dataclass(frozen=True)
@@ -294,7 +319,7 @@ def _tag(t: dict, where: str) -> TagSpec:
         t,
         where,
         ("id", "lat_deg", "lon_deg", "height_agl_m", "frequency_hz", "eirp_dbm"),
-        ("polarization", "polarization_loss_max_db", "clutter", "pulse", "timing"),
+        ("polarization", "polarization_loss_max_db", "clutter", "cover", "pulse", "timing"),
     )
     pol = t.get("polarization", "vertical")
     if pol not in ("vertical", "horizontal"):
@@ -312,7 +337,20 @@ def _tag(t: dict, where: str) -> TagSpec:
         polarization_loss_max_db=_num(t, "polarization_loss_max_db", where) if "polarization_loss_max_db" in t else 0.0,
         clutter=_clutter(t.get("clutter"), f"{where}.clutter"),
         extra={k: t[k] for k in ("pulse", "timing") if k in t},
+        cover=_cover(t.get("cover"), f"{where}.cover"),
     )
+
+
+def _cover(d: Any, where: str) -> TagCoverSpec | None:
+    if d is None:
+        return None
+    _take(d, where, ("canopy_height_m",), ("extent_m", "specific_attenuation_db_per_m", "max_attenuation_db"))
+    vals = {k: (_num(d, k, where) if d.get(k) is not None else None)
+            for k in ("canopy_height_m", "extent_m", "specific_attenuation_db_per_m", "max_attenuation_db")}
+    for k, v in vals.items():
+        if v is not None and v < 0:
+            raise ScenarioError(f"{where}.{k}: must be >= 0")
+    return TagCoverSpec(**vals)
 
 
 def load_scenario(path: str | Path) -> ScenarioSpec:
@@ -348,7 +386,7 @@ def load_scenario(path: str | Path) -> ScenarioSpec:
         d.get("propagation", {}),
         f"{w}.propagation",
         (),
-        ("elevation", "terrain_model", "blend_start_m", "blend_end_m", "location_pct", "time_pct"),
+        ("elevation", "terrain_model", "blend_start_m", "blend_end_m", "location_pct", "time_pct", "path_clutter"),
     )
     available = [e.name for e in site.elevation_sources]
     kwargs: dict[str, Any] = {}
@@ -356,6 +394,10 @@ def load_scenario(path: str | Path) -> ScenarioSpec:
         if k == "elevation":
             kwargs[k] = _source_order(p[k], available, f"{w}.propagation.elevation")
         elif k == "terrain_model":
+            kwargs[k] = p[k]
+        elif k == "path_clutter":
+            if not isinstance(p[k], bool):
+                raise ScenarioError(f"{w}.propagation.path_clutter: must be true or false")
             kwargs[k] = p[k]
         else:
             kwargs[k] = _num(p, k, f"{w}.propagation")
