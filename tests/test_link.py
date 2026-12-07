@@ -54,12 +54,14 @@ def flat_site(tmp_path: Path, height_m=100.0, surface="bare_earth", clutter=None
     )
 
 
-def scenario(site, tag_height_m=0.05, pol="vertical", blend=(250.0, 500.0)) -> tuple[ScenarioSpec, TagSpec]:
+def scenario(site, tag_height_m=0.05, pol="vertical", blend=(250.0, 500.0), path_clutter=False,
+             cover=None) -> tuple[ScenarioSpec, TagSpec]:
     tag = TagSpec(id="t", position=GeoPoint(LAT0, LON0), height_agl_m=tag_height_m,
-                  frequency_hz=F_HZ, eirp_dbm=-20.0, polarization=pol)
+                  frequency_hz=F_HZ, eirp_dbm=-20.0, polarization=pol, cover=cover)
     rx = ReceiverSpec("hf_plus", -160.0, 1.0, AntennaSpec("isotropic", "hanging", 0.0))
     sc = ScenarioSpec(name="t", path=Path("t.yaml"), seed=1, site=site, tags=(tag,), receiver=rx,
-                      propagation=PropagationSpec(blend_start_m=blend[0], blend_end_m=blend[1]))
+                      propagation=PropagationSpec(blend_start_m=blend[0], blend_end_m=blend[1],
+                                                  path_clutter=path_clutter))
     return sc, tag
 
 
@@ -120,10 +122,44 @@ def test_surface_points_get_no_clutter(tmp_path, monkeypatch):
     monkeypatch.setattr(terrain_model, "terrain_loss", spy)
     forest = ClutterSpec("forest", 15.0)
     for surface in ("surface", "bare_earth"):
-        sc, tag = scenario(flat_site(tmp_path / surface, surface=surface, clutter=forest))
+        sc, tag = scenario(flat_site(tmp_path / surface, surface=surface, clutter=forest), path_clutter=True)
         link.Link(sc).received_power(tag, drone_at(800.0, 60.0), LEVEL)
     assert np.all(seen[0] == 0.0)
     assert np.all(seen[1] == 15.0)
+
+
+def test_site_clutter_stays_off_the_path_by_default(tmp_path, monkeypatch):
+    seen = []
+    real = terrain_model.terrain_loss
+
+    def spy(profile, *a, **k):
+        seen.append(profile.clutter_height_m)
+        return real(profile, *a, **k)
+
+    monkeypatch.setattr(terrain_model, "terrain_loss", spy)
+    sc, tag = scenario(flat_site(tmp_path, clutter=ClutterSpec("forest", 15.0)))
+    link.Link(sc).received_power(tag, drone_at(800.0, 60.0), LEVEL)
+    assert seen and all(h is None or np.all(np.asarray(h) == 0.0) for h in seen)
+
+
+def test_tag_cover_loss_is_subtracted_and_grows_at_low_angles(tmp_path):
+    from uavrt_sim.models import cover
+    from uavrt_sim.models.scenario import TagCoverSpec
+
+    site = flat_site(tmp_path)
+    bare_sc, bare_tag = scenario(site)
+    canopy = TagCoverSpec(canopy_height_m=15.0)
+    sc, tag = scenario(site, cover=canopy)
+    out = {}
+    for d in (20.0, 300.0):
+        r0 = link.Link(bare_sc).received_power(bare_tag, drone_at(d, 60.0), LEVEL)
+        r1 = link.Link(sc).received_power(tag, drone_at(d, 60.0), LEVEL)
+        expect = cover.cover_loss_db(canopy, F_HZ, 0.05, -r1.elevation_at_drone_deg)
+        assert r1.tag_cover_loss_db == pytest.approx(expect, abs=1e-9)
+        assert r0.received_power_dbm - r1.received_power_dbm == pytest.approx(expect, abs=1e-9)
+        assert r0.tag_cover_loss_db == 0.0
+        out[d] = expect
+    assert out[300.0] > out[20.0] > 0.0
 
 
 def test_drone_straight_overhead(tmp_path, monkeypatch):

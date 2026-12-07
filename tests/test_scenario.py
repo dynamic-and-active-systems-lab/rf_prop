@@ -61,3 +61,29 @@ def test_data_dir_follows_environment(monkeypatch, tmp_path):
     site = load_site(ROOT / "sites" / "ponui" / "site.yaml")
     assert site.data_folder == tmp_path.resolve() / "ponui"
     assert site.elevation_sources[1].path == tmp_path.resolve() / "ponui" / "linz_lidar_dem_1m" / "*.tif"
+
+
+def test_cover_and_path_clutter_load(tmp_path):
+    import yaml
+
+    d = yaml.safe_load((ROOT / "scenarios" / "example-ponui.yaml").read_text())
+    d["site"] = str(ROOT / "sites" / "ponui" / "site.yaml")
+    d["tags"][0]["cover"] = {"canopy_height_m": 3, "extent_m": 2.5}
+    d.setdefault("propagation", {})["path_clutter"] = True
+    p = tmp_path / "c.yaml"
+    p.write_text(yaml.safe_dump(d))
+    s = load_scenario(p)
+    c = s.tags[0].cover
+    assert (c.canopy_height_m, c.extent_m, c.specific_attenuation_db_per_m, c.max_attenuation_db) == (3.0, 2.5, None, None)
+    assert s.propagation.path_clutter is True
+    assert load_scenario(ROOT / "scenarios" / "example-ponui.yaml").propagation.path_clutter is False
+
+    d["tags"][0]["cover"] = {"canopy_height_m": 3, "depth_m": 2}
+    p.write_text(yaml.safe_dump(d))
+    with pytest.raises(ScenarioError, match="depth_m"):
+        load_scenario(p)
+    d["tags"][0]["cover"] = {"canopy_height_m": 3}
+    d["propagation"]["path_clutter"] = "yes"
+    p.write_text(yaml.safe_dump(d))
+    with pytest.raises(ScenarioError, match="path_clutter"):
+        load_scenario(p)
