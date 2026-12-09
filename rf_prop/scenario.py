@@ -119,15 +119,49 @@ class TagCoverSpec:
 
 
 @dataclass(frozen=True)
+class PulseSpec:
+    """The shape of each pulse a tag sends (docs/INTERFACES.md section 7, "Scenario and site files").
+
+    width_s: pulse length, from the start of its rise to the end of its fall.
+    rise_s: the length of each raised-cosine edge, inside width_s; 0 for a rectangular pulse.
+    frequency_offset_hz: the tag's true carrier minus its stamped frequency (TagSpec.frequency_hz),
+      the error in the tag's crystal.
+    """
+
+    width_s: float
+    rise_s: float = 0.0
+    frequency_offset_hz: float = 0.0
+
+
+@dataclass(frozen=True)
+class TimingSpec:
+    """When a tag sends its pulses (docs/INTERFACES.md section 7).
+
+    interval_s: the stamped time from one pulse's start to the next.
+    interval_error_s: the true interval minus the stamped one, a fixed manufacturing error.
+    jitter_low_s, jitter_high_s: each pulse is delayed by a further amount drawn uniformly from
+      this range, independently for each pulse (random stream "tag_timing"). Both 0 for none.
+    """
+
+    interval_s: float
+    interval_error_s: float = 0.0
+    jitter_low_s: float = 0.0
+    jitter_high_s: float = 0.0
+
+
+@dataclass(frozen=True)
 class TagSpec:
     """One tag as it really is (the truth), not as the operator configured it.
 
     eirp_dbm is the effective isotropic radiated power: transmit power plus antenna gain, the
     tag being treated as an isotropic radiator (DESIGN.md section 10).
     polarization_loss_max_db is the mismatch loss with a clear line of sight; 0 to ignore.
+    frequency_hz is the stamped (nominal) frequency; the true carrier adds
+    pulse.frequency_offset_hz.
     cover: vegetation over the tag, for the loss at the tag (INTERFACES section 6, rule 9); None
     for a tag in the open. clutter is an older field that no model reads; use cover.
-    extra holds the pulse and timing settings, which later waves read.
+    pulse and timing: the tag's waveform and pulse times, needed only by tools that make pulses
+    (the SITL injector, the fast simulator); None where a scenario only computes maps.
     """
 
     id: str
@@ -138,8 +172,9 @@ class TagSpec:
     polarization: str = "vertical"
     polarization_loss_max_db: float = 0.0
     clutter: ClutterSpec | None = None
-    extra: dict = field(default_factory=dict)
     cover: TagCoverSpec | None = None
+    pulse: PulseSpec | None = None
+    timing: TimingSpec | None = None
 
 
 @dataclass(frozen=True)
@@ -151,10 +186,18 @@ class AntennaSpec:
 
 @dataclass(frozen=True)
 class ReceiverSpec:
+    """The drone's receiver.
+
+    tuned_frequency_hz: the frequency the receiver is tuned to, used by the SITL injector only
+      when it has not seen the operator's start of detection (INTERFACES section 7, "HF+ IQ
+      stream"). None means the first tag's stamped frequency, which is how the operator tunes.
+    """
+
     type: str
     noise_floor_dbm_per_hz: float
     cable_loss_db: float
     antenna: AntennaSpec
+    tuned_frequency_hz: float | None = None
 
 
 @dataclass(frozen=True)
@@ -336,9 +379,42 @@ def _tag(t: dict, where: str) -> TagSpec:
         polarization=pol,
         polarization_loss_max_db=_num(t, "polarization_loss_max_db", where) if "polarization_loss_max_db" in t else 0.0,
         clutter=_clutter(t.get("clutter"), f"{where}.clutter"),
-        extra={k: t[k] for k in ("pulse", "timing") if k in t},
         cover=_cover(t.get("cover"), f"{where}.cover"),
+        pulse=_pulse(t.get("pulse"), f"{where}.pulse"),
+        timing=_timing(t.get("timing"), f"{where}.timing"),
     )
+
+
+def _pulse(d: Any, where: str) -> PulseSpec | None:
+    if d is None:
+        return None
+    _take(d, where, ("width_s",), ("rise_s", "frequency_offset_hz"))
+    width = _num(d, "width_s", where)
+    rise = _num(d, "rise_s", where) if "rise_s" in d else 0.0
+    if width <= 0:
+        raise ScenarioError(f"{where}.width_s: must be > 0")
+    if not (0 <= 2 * rise <= width):
+        raise ScenarioError(f"{where}.rise_s: must be >= 0 and at most half of width_s")
+    return PulseSpec(width, rise, _num(d, "frequency_offset_hz", where) if "frequency_offset_hz" in d else 0.0)
+
+
+def _timing(d: Any, where: str) -> TimingSpec | None:
+    if d is None:
+        return None
+    _take(d, where, ("interval_s",), ("interval_error_s", "jitter"))
+    interval = _num(d, "interval_s", where)
+    error = _num(d, "interval_error_s", where) if "interval_error_s" in d else 0.0
+    low = high = 0.0
+    if d.get("jitter") is not None:
+        j = _take(d["jitter"], f"{where}.jitter", ("type", "low_s", "high_s"))
+        if j["type"] != "uniform":
+            raise ScenarioError(f"{where}.jitter.type: only 'uniform' is defined")
+        low, high = _num(j, "low_s", f"{where}.jitter"), _num(j, "high_s", f"{where}.jitter")
+        if not (0 <= low <= high):
+            raise ScenarioError(f"{where}.jitter: need 0 <= low_s <= high_s")
+    if interval + error <= 0:
+        raise ScenarioError(f"{where}: interval_s + interval_error_s must be > 0")
+    return TimingSpec(interval, error, low, high)
 
 
 def _cover(d: Any, where: str) -> TagCoverSpec | None:
@@ -368,7 +444,7 @@ def load_scenario(path: str | Path) -> ScenarioSpec:
     if len(set(ids)) != len(ids):
         raise ScenarioError(f"{w}.tags: tag ids must be unique, got {ids}")
 
-    r = _take(d["receiver"], f"{w}.receiver", ("type", "noise_floor_dbm_per_hz", "antenna"), ("cable_loss_db",))
+    r = _take(d["receiver"], f"{w}.receiver", ("type", "noise_floor_dbm_per_hz", "antenna"), ("cable_loss_db", "tuned_frequency_hz"))
     a = _take(r["antenna"], f"{w}.receiver.antenna", ("pattern", "mount"), ("height_below_drone_m",))
     if a["mount"] not in ("hanging", "body_fixed"):
         raise ScenarioError(f"{w}.receiver.antenna.mount: must be 'hanging' or 'body_fixed'")
@@ -380,6 +456,7 @@ def load_scenario(path: str | Path) -> ScenarioSpec:
         noise_floor_dbm_per_hz=_num(r, "noise_floor_dbm_per_hz", f"{w}.receiver"),
         cable_loss_db=_num(r, "cable_loss_db", f"{w}.receiver") if "cable_loss_db" in r else 0.0,
         antenna=AntennaSpec(pattern, a["mount"], _num(a, "height_below_drone_m", f"{w}.receiver.antenna") if "height_below_drone_m" in a else 0.0),
+        tuned_frequency_hz=_num(r, "tuned_frequency_hz", f"{w}.receiver") if r.get("tuned_frequency_hz") is not None else None,
     )
 
     p = _take(
