@@ -12,7 +12,7 @@ def test_example_loads():
     assert s.seed == 12345
     assert s.site.name == "ponui"
     assert s.tags[0].height_agl_m == 0.05
-    assert s.tags[0].extra["pulse"]["width_ms"] == 17
+    assert s.tags[0].pulse.width_s == 0.017
     assert s.receiver.antenna.mount == "hanging"
     assert s.propagation.blend_end_m == 500
 
@@ -87,3 +87,33 @@ def test_cover_and_path_clutter_load(tmp_path):
     p.write_text(yaml.safe_dump(d))
     with pytest.raises(ScenarioError, match="path_clutter"):
         load_scenario(p)
+
+
+def test_pulse_timing_and_tuning_load(tmp_path):
+    import yaml
+
+    s = load_scenario(ROOT / "scenarios" / "example-ponui.yaml")
+    t = s.tags[0]
+    assert (t.pulse.width_s, t.pulse.rise_s, t.pulse.frequency_offset_hz) == (0.017, 0.001, 600.0)
+    assert (t.timing.interval_s, t.timing.interval_error_s) == (2.0, 0.003)
+    assert (t.timing.jitter_low_s, t.timing.jitter_high_s) == (0.0, 0.12)
+    assert s.receiver.tuned_frequency_hz == 150.123e6
+    # A scenario for maps needs none of them.
+    c = load_scenario(ROOT / "scenarios" / "cumbria-validation.yaml")
+    assert c.tags[0].pulse is None and c.tags[0].timing is None
+    assert c.receiver.tuned_frequency_hz is None
+
+    d = yaml.safe_load((ROOT / "scenarios" / "example-ponui.yaml").read_text())
+    d["site"] = str(ROOT / "sites" / "ponui" / "site.yaml")
+    p = tmp_path / "t.yaml"
+    for change, match in [
+        (lambda d: d["tags"][0]["pulse"].update(width_ms=17), "width_ms"),
+        (lambda d: d["tags"][0]["pulse"].update(rise_s=0.01), "rise_s"),
+        (lambda d: d["tags"][0]["timing"]["jitter"].update(type="gaussian"), "uniform"),
+        (lambda d: d["tags"][0]["timing"]["jitter"].update(low_s=0.2), "low_s"),
+    ]:
+        e = yaml.safe_load(yaml.safe_dump(d))
+        change(e)
+        p.write_text(yaml.safe_dump(e))
+        with pytest.raises(ScenarioError, match=match):
+            load_scenario(p)
