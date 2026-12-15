@@ -11,8 +11,7 @@ def test_example_loads():
     s = load_scenario(ROOT / "scenarios" / "example-ponui.yaml")
     assert s.seed == 12345
     assert s.site.name == "ponui"
-    assert s.tags[0].height_agl_m == 0.05
-    assert s.tags[0].pulse.width_s == 0.017
+    assert s.transmitters[0].height_agl_m == 0.05
     assert s.receiver.antenna.mount == "hanging"
     assert s.propagation.blend_end_m == 500
 
@@ -68,52 +67,67 @@ def test_cover_and_path_clutter_load(tmp_path):
 
     d = yaml.safe_load((ROOT / "scenarios" / "example-ponui.yaml").read_text())
     d["site"] = str(ROOT / "sites" / "ponui" / "site.yaml")
-    d["tags"][0]["cover"] = {"canopy_height_m": 3, "extent_m": 2.5}
+    d["transmitters"][0]["cover"] = {"canopy_height_m": 3, "extent_m": 2.5}
     d.setdefault("propagation", {})["path_clutter"] = True
     p = tmp_path / "c.yaml"
     p.write_text(yaml.safe_dump(d))
     s = load_scenario(p)
-    c = s.tags[0].cover
+    c = s.transmitters[0].cover
     assert (c.canopy_height_m, c.extent_m, c.specific_attenuation_db_per_m, c.max_attenuation_db) == (3.0, 2.5, None, None)
     assert s.propagation.path_clutter is True
     assert load_scenario(ROOT / "scenarios" / "example-ponui.yaml").propagation.path_clutter is False
 
-    d["tags"][0]["cover"] = {"canopy_height_m": 3, "depth_m": 2}
+    d["transmitters"][0]["cover"] = {"canopy_height_m": 3, "depth_m": 2}
     p.write_text(yaml.safe_dump(d))
     with pytest.raises(ScenarioError, match="depth_m"):
         load_scenario(p)
-    d["tags"][0]["cover"] = {"canopy_height_m": 3}
+    d["transmitters"][0]["cover"] = {"canopy_height_m": 3}
     d["propagation"]["path_clutter"] = "yes"
     p.write_text(yaml.safe_dump(d))
     with pytest.raises(ScenarioError, match="path_clutter"):
         load_scenario(p)
 
 
-def test_pulse_timing_and_tuning_load(tmp_path):
+def test_data_dir_order(monkeypatch, tmp_path):
+    """$RF_PROP_DATA, then the old $UAVRT_SIM_DATA, then ~/rf_prop_data unless only ~/uavrt_sim_data exists."""
+    from rf_prop.scenario import data_dir
+
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.delenv("RF_PROP_DATA", raising=False)
+    monkeypatch.delenv("UAVRT_SIM_DATA", raising=False)
+    assert data_dir() == (home / "rf_prop_data").resolve()
+    (home / "uavrt_sim_data").mkdir()
+    assert data_dir() == (home / "uavrt_sim_data").resolve()
+    (home / "rf_prop_data").mkdir()
+    assert data_dir() == (home / "rf_prop_data").resolve()
+    monkeypatch.setenv("UAVRT_SIM_DATA", str(tmp_path / "old"))
+    assert data_dir() == (tmp_path / "old").resolve()
+    monkeypatch.setenv("RF_PROP_DATA", str(tmp_path / "new"))
+    assert data_dir() == (tmp_path / "new").resolve()
+
+
+def test_scenario_from_dict_matches_file_and_names_its_path():
     import yaml
 
-    s = load_scenario(ROOT / "scenarios" / "example-ponui.yaml")
-    t = s.tags[0]
-    assert (t.pulse.width_s, t.pulse.rise_s, t.pulse.frequency_offset_hz) == (0.017, 0.001, 600.0)
-    assert (t.timing.interval_s, t.timing.interval_error_s) == (2.0, 0.003)
-    assert (t.timing.jitter_low_s, t.timing.jitter_high_s) == (0.0, 0.12)
-    assert s.receiver.tuned_frequency_hz == 150.123e6
-    # A scenario for maps needs none of them.
-    c = load_scenario(ROOT / "scenarios" / "cumbria-validation.yaml")
-    assert c.tags[0].pulse is None and c.tags[0].timing is None
-    assert c.receiver.tuned_frequency_hz is None
+    from rf_prop.scenario import scenario_from_dict
 
-    d = yaml.safe_load((ROOT / "scenarios" / "example-ponui.yaml").read_text())
-    d["site"] = str(ROOT / "sites" / "ponui" / "site.yaml")
-    p = tmp_path / "t.yaml"
-    for change, match in [
-        (lambda d: d["tags"][0]["pulse"].update(width_ms=17), "width_ms"),
-        (lambda d: d["tags"][0]["pulse"].update(rise_s=0.01), "rise_s"),
-        (lambda d: d["tags"][0]["timing"]["jitter"].update(type="gaussian"), "uniform"),
-        (lambda d: d["tags"][0]["timing"]["jitter"].update(low_s=0.2), "low_s"),
-    ]:
-        e = yaml.safe_load(yaml.safe_dump(d))
-        change(e)
-        p.write_text(yaml.safe_dump(e))
-        with pytest.raises(ScenarioError, match=match):
-            load_scenario(p)
+    path = ROOT / "scenarios" / "example-ponui.yaml"
+    a = load_scenario(path)
+    b = scenario_from_dict(yaml.safe_load(path.read_text()), path)
+    assert a == b
+    d = yaml.safe_load(path.read_text())
+    d["tags"] = d.pop("transmitters")
+    with pytest.raises(ScenarioError, match="example-ponui.yaml.*tags"):
+        scenario_from_dict(d, path)
+
+
+def test_cli_extra_commands_replace_builtins(capsys):
+    from rf_prop import cli
+
+    seen = []
+    assert cli.main(["volume", "x.yaml"], prog="mine", commands={"volume": lambda argv, prog: seen.append((argv, prog)) or 0}) == 0
+    assert seen == [(["volume", "x.yaml"], "mine")]
+    assert cli.main([], prog="mine") == 0
+    assert "usage: mine <command>" in capsys.readouterr().out

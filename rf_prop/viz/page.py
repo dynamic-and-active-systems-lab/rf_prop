@@ -165,7 +165,7 @@ def build_page(volume: xr.Dataset, *, sections=(), pulses: core.Pulses | None = 
                         "measured": colorscale(core.MEASURED_COLORSCALE)},
         "sections": [_section_entry(s, lab, volume) for s, lab in zip(sections, section_labels)],
         "pulses": _pulses_entry(pulses, volume) if pulses is not None else None,
-        "page_notes": ("Built by uavrt_sim's viewer (task w2-3). Everything this page shows is inside this one file; it "
+        "page_notes": ("Built by rf_prop's viewer. Everything this page shows is inside this one file; it "
                        "makes no network request and works offline. Shaded relief is computed from the volume's stored "
                        "ground heights (Horn 1981). Colors: viridis for power, ColorBrewer RdBu for differences, "
                        "plasma for measured pulses, all readable with the common color vision deficiencies."),

@@ -7,7 +7,7 @@ in the layout of io/signal_files.py (docs/INTERFACES.md section 7).
 Heights: a volume is computed on levels of constant drone-antenna height above the ground below
 the drone (height_agl_m, terrain following). The drone's own height above sea level is that
 ground, plus height_agl_m, plus the antenna's drop below the drone (the scenario's
-receiver.antenna.height_below_drone_m), because link.received_power takes the drone's position
+receiver.antenna.height_below_platform_m), because link.received_power takes the drone's position
 and subtracts the drop itself.
 
 Grid: east and north positions from the site's reference point, in its local east-north-up frame
@@ -18,6 +18,11 @@ that is mostly NaN for each of them.
 
 A point the link model cannot evaluate raises ValueError there (no elevation data under the drone,
 the tag or the path between them); it is stored as NaN and counted, and the run goes on.
+
+Words: this module and the file format (io/signal_files.py, schema version 1) still say "tag" for
+the transmitter and "drone" for the receiving platform, as uavrt_sim did. The Python interface
+takes TransmitterSpec and ScenarioSpec.transmitters; the file format's names change only with a
+new schema version.
 """
 
 from __future__ import annotations
@@ -36,7 +41,7 @@ from pyproj import Geod
 from ..io import signal_files
 from .. import geometry
 from ..link import Link
-from ..scenario import ScenarioSpec, TagSpec
+from ..scenario import ScenarioSpec, TransmitterSpec
 from ..types import GeoPoint
 from . import provenance
 
@@ -106,14 +111,14 @@ class _Batch:
     wanted: np.ndarray  # (n_tag, n) bool
 
 
-def _evaluate(lk: Link, tags: tuple[TagSpec, ...], batch: _Batch, heights_agl_m: np.ndarray,
+def _evaluate(lk: Link, tags: tuple[TransmitterSpec, ...], batch: _Batch, heights_agl_m: np.ndarray,
               components: bool) -> tuple[dict[str, np.ndarray], int, list[str]]:
     """Received power (and components) of shape (n_tag, n_height, n) for one batch of points."""
     n = batch.lat_deg.size
     shape = (len(tags), heights_agl_m.size, n)
     names = ["received_power_dbm"] + (list(COMPONENTS) if components else [])
     out = {k: np.full(shape, np.nan) for k in names}
-    drop_m = lk.scenario.receiver.antenna.height_below_drone_m
+    drop_m = lk.scenario.receiver.antenna.height_below_platform_m
     failed = 0
     messages: list[str] = []
     for j in range(n):
@@ -152,7 +157,7 @@ def _init_worker(scenario: ScenarioSpec) -> None:
 
 def _worker_row(i: int, batch: _Batch, heights_agl_m: np.ndarray, components: bool):
     lk = _WORKER["link"]
-    return (i, *_evaluate(lk, lk.scenario.tags, batch, heights_agl_m, components))
+    return (i, *_evaluate(lk, lk.scenario.transmitters, batch, heights_agl_m, components))
 
 
 def default_workers() -> int:
@@ -192,8 +197,8 @@ def volume_grid(scenario: ScenarioSpec, spacing_m: float = DEFAULT_SPACING_M,
         raise ValueError(f"extent_m must be at least spacing_m ({spacing_m} m), got {extent_m}")
     ref = scenario.site.reference
     origin = GeoPoint(ref.lat_deg, ref.lon_deg, 0.0)
-    lat_t = [t.position.lat_deg for t in scenario.tags]
-    lon_t = [t.position.lon_deg for t in scenario.tags]
+    lat_t = [t.position.lat_deg for t in scenario.transmitters]
+    lon_t = [t.position.lon_deg for t in scenario.transmitters]
     te, tn, _ = geometry.geodetic_to_enu(lat_t, lon_t, 0.0, origin)
     half = extent_m / 2.0
     eps = 1e-9 * extent_m
@@ -229,7 +234,7 @@ def compute_volume(
     heights = check_heights(heights_agl_m)
     lk = link_model if link_model is not None else Link(scenario)
     grid = volume_grid(scenario, spacing_m, extent_m)
-    tags = scenario.tags
+    tags = scenario.transmitters
     ground, src_idx = ground_lookup(lk.dem, grid.lat_deg, grid.lon_deg)
     tag_ground, _ = ground_lookup(lk.dem, [t.position.lat_deg for t in tags], [t.position.lon_deg for t in tags])
 
@@ -367,7 +372,7 @@ def _grid_mapping_attrs(lat0_deg: float, lon0_deg: float) -> dict:
 # --- sections ----------------------------------------------------------------------------------
 
 
-def section_line(tag: TagSpec, to_lat_lon: tuple[float, float] | None = None, azimuth_deg: float | None = None,
+def section_line(tag: TransmitterSpec, to_lat_lon: tuple[float, float] | None = None, azimuth_deg: float | None = None,
                  length_m: float | None = None, spacing_m: float = DEFAULT_SECTION_SPACING_M):
     """Points along the geodesic from the tag: (along_m, lat_deg, lon_deg, end_lat_deg, end_lon_deg).
 
@@ -414,7 +419,7 @@ def compute_section(
 ) -> xr.Dataset:
     """A signal section (docs/INTERFACES.md section 7) along a line starting at one tag."""
     created = provenance.utc_now()
-    tags = {t.id: t for t in scenario.tags}
+    tags = {t.id: t for t in scenario.transmitters}
     if tag_id not in tags:
         raise ValueError(f"tag_id: {tag_id!r} is not in scenario {scenario.name!r}; it has {list(tags)}")
     tag = tags[tag_id]

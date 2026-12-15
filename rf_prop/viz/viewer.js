@@ -1,10 +1,10 @@
-// The offline signal viewer. Task w2-3. Embedded by uavrt_sim/viz/page.py into one HTML file
+// The offline signal viewer. Task w2-3. Embedded by rf_prop/viz/page.py into one HTML file
 // together with plotly.js and the data; it makes no network request.
 //
 // Height references: volumes store power on levels of constant height above the ground below the
 // drone. Above-the-tag and above-sea-level views interpolate each column linearly in dB between
 // the two stored levels that bracket the wanted height, and are blank outside the stored band.
-// This is the same arithmetic as uavrt_sim/viz/core.py column_interp; tests/test_viz_js.py runs
+// This is the same arithmetic as rf_prop/viz/core.py column_interp; tests/test_viz_js.py runs
 // both on the same columns.
 "use strict";
 

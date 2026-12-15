@@ -1,9 +1,12 @@
-"""Scenario and site files. Owned by the coordinator; implemented.
+"""Scenario and site files.
 
-A scenario file describes one trial: the seed, the site, the tags (the truth), the receiver and
-the propagation settings. It points at a site file, which can be shared by many scenarios.
-Formats are given in docs/INTERFACES.md, "Scenario and site files", with examples in
-scenarios/ and sites/.
+A scenario describes one case: the seed, the site, the transmitters (the truth), the receiver
+and the propagation settings. It points at a site file, which many scenarios can share. The
+formats are in docs/INTERFACES.md, "Scenario and site files"; tests/data has examples.
+
+Projects that add their own keys (uavrt_sim's tag pulses and timing, say) read the YAML
+themselves, take their keys out, and pass the rest to scenario_from_dict; their spec types
+may subclass TransmitterSpec, ReceiverSpec and ScenarioSpec.
 
 Loading is strict: an unknown key is an error, because a misspelled unit suffix (height_m for
 height_agl_m) would otherwise be silently ignored.
@@ -30,15 +33,29 @@ VERTICAL_DATUMS = ("egm2008", "odn", "nzvd2016", "navd88")
 SURFACE_KINDS = ("surface", "bare_earth")  # surface models include trees and buildings
 
 
-DATA_DIR_ENV = "UAVRT_SIM_DATA"
+DATA_DIR_ENV = "RF_PROP_DATA"
+# Before the split from uavrt_sim (2026-12-15) the data folder was $UAVRT_SIM_DATA, else
+# ~/uavrt_sim_data. Both are still honored, so existing downloads are found where they are.
+LEGACY_DATA_DIR_ENV = "UAVRT_SIM_DATA"
+DEFAULT_DATA_DIR = "rf_prop_data"
+LEGACY_DEFAULT_DATA_DIR = "uavrt_sim_data"
 
 
 def data_dir() -> Path:
-    """Where large site data lives (downloaded tiles, lidar files): $UAVRT_SIM_DATA, else ~/uavrt_sim_data.
+    """Where large site data lives (downloaded tiles, lidar files).
 
-    Outside the repository on purpose, so every checkout and worktree shares one copy.
+    $RF_PROP_DATA, else $UAVRT_SIM_DATA, else ~/rf_prop_data, unless only ~/uavrt_sim_data
+    exists, in which case that. Outside any repository on purpose, so every checkout and
+    worktree shares one copy.
     """
-    return Path(os.environ.get(DATA_DIR_ENV) or Path.home() / "uavrt_sim_data").expanduser().resolve()
+    for env in (DATA_DIR_ENV, LEGACY_DATA_DIR_ENV):
+        if os.environ.get(env):
+            return Path(os.environ[env]).expanduser().resolve()
+    home = Path.home()
+    new, old = home / DEFAULT_DATA_DIR, home / LEGACY_DEFAULT_DATA_DIR
+    if not new.exists() and old.exists():
+        return old.resolve()
+    return new.expanduser().resolve()
 
 
 class ScenarioError(ValueError):
@@ -101,13 +118,13 @@ class SiteSpec:
 
 
 @dataclass(frozen=True)
-class TagCoverSpec:
-    """Vegetation over and around a tag, as ITU-R P.833-10 section 2.1 describes a terminal in
-    woodland (docs/INTERFACES.md section 6, rule 9). models/cover.py turns it into a loss.
+class CoverSpec:
+    """Vegetation over and around a transmitter, as ITU-R P.833-10 section 2.1 describes a
+    terminal in woodland (docs/INTERFACES.md section 6, rule 9). cover.py turns it into a loss.
 
-    canopy_height_m: height of the vegetation's top above the ground at the tag.
-    extent_m: how far the vegetation reaches from the tag horizontally; None for no limit
-      (extensive woodland). A bush over a tag is a few meters; a forest, None.
+    canopy_height_m: height of the vegetation's top above the ground at the transmitter.
+    extent_m: how far the vegetation reaches from the transmitter horizontally; None for no
+      limit (extensive woodland). A bush is a few meters; a forest, None.
     specific_attenuation_db_per_m: gamma in P.833-10 equation (1); None for the default.
     max_attenuation_db: A_m in P.833-10 equation (1); None for the default, from equation (2).
     """
@@ -119,49 +136,17 @@ class TagCoverSpec:
 
 
 @dataclass(frozen=True)
-class PulseSpec:
-    """The shape of each pulse a tag sends (docs/INTERFACES.md section 7, "Scenario and site files").
+class TransmitterSpec:
+    """One transmitter as it really is (the truth).
 
-    width_s: pulse length, from the start of its rise to the end of its fall.
-    rise_s: the length of each raised-cosine edge, inside width_s; 0 for a rectangular pulse.
-    frequency_offset_hz: the tag's true carrier minus its stamped frequency (TagSpec.frequency_hz),
-      the error in the tag's crystal.
-    """
-
-    width_s: float
-    rise_s: float = 0.0
-    frequency_offset_hz: float = 0.0
-
-
-@dataclass(frozen=True)
-class TimingSpec:
-    """When a tag sends its pulses (docs/INTERFACES.md section 7).
-
-    interval_s: the stamped time from one pulse's start to the next.
-    interval_error_s: the true interval minus the stamped one, a fixed manufacturing error.
-    jitter_low_s, jitter_high_s: each pulse is delayed by a further amount drawn uniformly from
-      this range, independently for each pulse (random stream "tag_timing"). Both 0 for none.
-    """
-
-    interval_s: float
-    interval_error_s: float = 0.0
-    jitter_low_s: float = 0.0
-    jitter_high_s: float = 0.0
-
-
-@dataclass(frozen=True)
-class TagSpec:
-    """One tag as it really is (the truth), not as the operator configured it.
-
-    eirp_dbm is the effective isotropic radiated power: transmit power plus antenna gain, the
-    tag being treated as an isotropic radiator (DESIGN.md section 10).
-    polarization_loss_max_db is the mismatch loss with a clear line of sight; 0 to ignore.
-    frequency_hz is the stamped (nominal) frequency; the true carrier adds
-    pulse.frequency_offset_hz.
-    cover: vegetation over the tag, for the loss at the tag (INTERFACES section 6, rule 9); None
-    for a tag in the open. clutter is an older field that no model reads; use cover.
-    pulse and timing: the tag's waveform and pulse times, needed only by tools that make pulses
-    (the SITL injector, the fast simulator); None where a scenario only computes maps.
+    position: latitude and longitude; height_agl_m is above the ground there.
+    eirp_dbm: effective isotropic radiated power, transmit power plus antenna gain, the
+      transmitter being treated as an isotropic radiator (its pattern is not modeled).
+    polarization: "vertical" or "horizontal", for the ground reflection and the far model.
+    polarization_loss_max_db: the mismatch loss with the receiving antenna with a clear line of
+      sight, applied in full; 0 to ignore.
+    cover: vegetation over the transmitter, for the loss at the transmitter (INTERFACES section
+      6, rule 9); None in the open. clutter is an older field that no model reads; use cover.
     """
 
     id: str
@@ -172,32 +157,24 @@ class TagSpec:
     polarization: str = "vertical"
     polarization_loss_max_db: float = 0.0
     clutter: ClutterSpec | None = None
-    cover: TagCoverSpec | None = None
-    pulse: PulseSpec | None = None
-    timing: TimingSpec | None = None
+    cover: CoverSpec | None = None
 
 
 @dataclass(frozen=True)
 class AntennaSpec:
     pattern: str  # one of PATTERN_NAMES, or a path to a pattern CSV
     mount: str  # "hanging" or "body_fixed"
-    height_below_drone_m: float  # feed point below the drone's reported position, meters
+    height_below_platform_m: float  # feed point below the platform's reported position, meters
 
 
 @dataclass(frozen=True)
 class ReceiverSpec:
-    """The drone's receiver.
-
-    tuned_frequency_hz: the frequency the receiver is tuned to, used by the SITL injector only
-      when it has not seen the operator's start of detection (INTERFACES section 7, "HF+ IQ
-      stream"). None means the first tag's stamped frequency, which is how the operator tunes.
-    """
+    """The receiver on the airborne platform: its noise, its cable and its antenna."""
 
     type: str
     noise_floor_dbm_per_hz: float
     cable_loss_db: float
     antenna: AntennaSpec
-    tuned_frequency_hz: float | None = None
 
 
 @dataclass(frozen=True)
@@ -207,8 +184,8 @@ class PropagationSpec:
     elevation: the site's elevation sources to use, in priority order: each point takes its
     height from the first source that covers it. Empty means the site's default_elevation.
     path_clutter: whether the terrain model puts the site's clutter on the path's profile. Off by
-    default since December 2026: with the drone above, the path is mostly clear, and the cover
-    at the tag is its own loss (TagSpec.cover). On reproduces task w2-2's runs.
+    default since December 2026: with the receiver above, the path is mostly clear, and the
+    cover at the transmitter is its own loss (TransmitterSpec.cover). On reproduces task w2-2's runs.
     """
 
     elevation: tuple[str, ...] = ()
@@ -226,7 +203,7 @@ class ScenarioSpec:
     path: Path
     seed: int
     site: SiteSpec
-    tags: tuple[TagSpec, ...]
+    transmitters: tuple[TransmitterSpec, ...]
     receiver: ReceiverSpec
     propagation: PropagationSpec
     fading: dict = field(default_factory=dict)
@@ -357,12 +334,12 @@ def load_site(path: str | Path) -> SiteSpec:
     )
 
 
-def _tag(t: dict, where: str) -> TagSpec:
+def _transmitter(t: dict, where: str) -> TransmitterSpec:
     _take(
         t,
         where,
         ("id", "lat_deg", "lon_deg", "height_agl_m", "frequency_hz", "eirp_dbm"),
-        ("polarization", "polarization_loss_max_db", "clutter", "cover", "pulse", "timing"),
+        ("polarization", "polarization_loss_max_db", "clutter", "cover"),
     )
     pol = t.get("polarization", "vertical")
     if pol not in ("vertical", "horizontal"):
@@ -370,7 +347,7 @@ def _tag(t: dict, where: str) -> TagSpec:
     h = _num(t, "height_agl_m", where)
     if h < 0:
         raise ScenarioError(f"{where}.height_agl_m: must be >= 0")
-    return TagSpec(
+    return TransmitterSpec(
         id=str(t["id"]),
         position=GeoPoint(_num(t, "lat_deg", where), _num(t, "lon_deg", where)),
         height_agl_m=h,
@@ -380,44 +357,10 @@ def _tag(t: dict, where: str) -> TagSpec:
         polarization_loss_max_db=_num(t, "polarization_loss_max_db", where) if "polarization_loss_max_db" in t else 0.0,
         clutter=_clutter(t.get("clutter"), f"{where}.clutter"),
         cover=_cover(t.get("cover"), f"{where}.cover"),
-        pulse=_pulse(t.get("pulse"), f"{where}.pulse"),
-        timing=_timing(t.get("timing"), f"{where}.timing"),
     )
 
 
-def _pulse(d: Any, where: str) -> PulseSpec | None:
-    if d is None:
-        return None
-    _take(d, where, ("width_s",), ("rise_s", "frequency_offset_hz"))
-    width = _num(d, "width_s", where)
-    rise = _num(d, "rise_s", where) if "rise_s" in d else 0.0
-    if width <= 0:
-        raise ScenarioError(f"{where}.width_s: must be > 0")
-    if not (0 <= 2 * rise <= width):
-        raise ScenarioError(f"{where}.rise_s: must be >= 0 and at most half of width_s")
-    return PulseSpec(width, rise, _num(d, "frequency_offset_hz", where) if "frequency_offset_hz" in d else 0.0)
-
-
-def _timing(d: Any, where: str) -> TimingSpec | None:
-    if d is None:
-        return None
-    _take(d, where, ("interval_s",), ("interval_error_s", "jitter"))
-    interval = _num(d, "interval_s", where)
-    error = _num(d, "interval_error_s", where) if "interval_error_s" in d else 0.0
-    low = high = 0.0
-    if d.get("jitter") is not None:
-        j = _take(d["jitter"], f"{where}.jitter", ("type", "low_s", "high_s"))
-        if j["type"] != "uniform":
-            raise ScenarioError(f"{where}.jitter.type: only 'uniform' is defined")
-        low, high = _num(j, "low_s", f"{where}.jitter"), _num(j, "high_s", f"{where}.jitter")
-        if not (0 <= low <= high):
-            raise ScenarioError(f"{where}.jitter: need 0 <= low_s <= high_s")
-    if interval + error <= 0:
-        raise ScenarioError(f"{where}: interval_s + interval_error_s must be > 0")
-    return TimingSpec(interval, error, low, high)
-
-
-def _cover(d: Any, where: str) -> TagCoverSpec | None:
+def _cover(d: Any, where: str) -> CoverSpec | None:
     if d is None:
         return None
     _take(d, where, ("canopy_height_m",), ("extent_m", "specific_attenuation_db_per_m", "max_attenuation_db"))
@@ -426,26 +369,34 @@ def _cover(d: Any, where: str) -> TagCoverSpec | None:
     for k, v in vals.items():
         if v is not None and v < 0:
             raise ScenarioError(f"{where}.{k}: must be >= 0")
-    return TagCoverSpec(**vals)
+    return CoverSpec(**vals)
 
 
 def load_scenario(path: str | Path) -> ScenarioSpec:
+    """Read and check a scenario file (docs/INTERFACES.md, "Scenario and site files")."""
+    path = Path(path).resolve()
+    return scenario_from_dict(_read_yaml(path), path)
+
+
+def scenario_from_dict(d: dict, path: str | Path) -> ScenarioSpec:
+    """A scenario from its parsed YAML. path is where it was read from: relative site and pattern
+    paths are taken from its folder, and error messages name it."""
     path = Path(path).resolve()
     w = str(path)
-    d = _take(_read_yaml(path), w, ("name", "seed", "site", "tags", "receiver"), ("propagation", "fading"))
+    d = _take(d, w, ("name", "seed", "site", "transmitters", "receiver"), ("propagation", "fading"))
     seed = d["seed"]
     if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
         raise ScenarioError(f"{w}.seed: must be a non-negative integer")
     site = load_site((path.parent / d["site"]).resolve())
-    if not isinstance(d["tags"], list) or not d["tags"]:
-        raise ScenarioError(f"{w}.tags: must be a non-empty list")
-    tags = tuple(_tag(t, f"{w}.tags[{i}]") for i, t in enumerate(d["tags"]))
-    ids = [t.id for t in tags]
+    if not isinstance(d["transmitters"], list) or not d["transmitters"]:
+        raise ScenarioError(f"{w}.transmitters: must be a non-empty list")
+    transmitters = tuple(_transmitter(t, f"{w}.transmitters[{i}]") for i, t in enumerate(d["transmitters"]))
+    ids = [t.id for t in transmitters]
     if len(set(ids)) != len(ids):
-        raise ScenarioError(f"{w}.tags: tag ids must be unique, got {ids}")
+        raise ScenarioError(f"{w}.transmitters: ids must be unique, got {ids}")
 
-    r = _take(d["receiver"], f"{w}.receiver", ("type", "noise_floor_dbm_per_hz", "antenna"), ("cable_loss_db", "tuned_frequency_hz"))
-    a = _take(r["antenna"], f"{w}.receiver.antenna", ("pattern", "mount"), ("height_below_drone_m",))
+    r = _take(d["receiver"], f"{w}.receiver", ("type", "noise_floor_dbm_per_hz", "antenna"), ("cable_loss_db",))
+    a = _take(r["antenna"], f"{w}.receiver.antenna", ("pattern", "mount"), ("height_below_platform_m",))
     if a["mount"] not in ("hanging", "body_fixed"):
         raise ScenarioError(f"{w}.receiver.antenna.mount: must be 'hanging' or 'body_fixed'")
     pattern = str(a["pattern"])
@@ -455,8 +406,7 @@ def load_scenario(path: str | Path) -> ScenarioSpec:
         type=str(r["type"]),
         noise_floor_dbm_per_hz=_num(r, "noise_floor_dbm_per_hz", f"{w}.receiver"),
         cable_loss_db=_num(r, "cable_loss_db", f"{w}.receiver") if "cable_loss_db" in r else 0.0,
-        antenna=AntennaSpec(pattern, a["mount"], _num(a, "height_below_drone_m", f"{w}.receiver.antenna") if "height_below_drone_m" in a else 0.0),
-        tuned_frequency_hz=_num(r, "tuned_frequency_hz", f"{w}.receiver") if r.get("tuned_frequency_hz") is not None else None,
+        antenna=AntennaSpec(pattern, a["mount"], _num(a, "height_below_platform_m", f"{w}.receiver.antenna") if "height_below_platform_m" in a else 0.0),
     )
 
     p = _take(
@@ -489,7 +439,7 @@ def load_scenario(path: str | Path) -> ScenarioSpec:
         path=path,
         seed=seed,
         site=site,
-        tags=tags,
+        transmitters=transmitters,
         receiver=receiver,
         propagation=prop,
         fading=dict(d.get("fading") or {}),

@@ -1,4 +1,4 @@
-"""`uavrt-sim view` and `uavrt-sim figures`. Task w2-3. Dispatched from uavrt_sim/cli.py."""
+"""`rf-prop view` and `rf-prop figures` (dispatched from rf_prop/cli.py). Built by uavrt_sim task w2-3."""
 
 from __future__ import annotations
 
@@ -8,8 +8,8 @@ import time
 from pathlib import Path
 
 
-def _view(argv: list[str]) -> int:
-    ap = argparse.ArgumentParser(prog="uavrt-sim view",
+def _view(argv: list[str], prog: str = "rf-prop") -> int:
+    ap = argparse.ArgumentParser(prog=f"{prog} view",
                                  description="Build the offline browser viewer: one HTML file that opens with no internet.")
     ap.add_argument("volume", help="signal volume file (.nc)")
     ap.add_argument("--section", action="append", default=[], metavar="FILE", help="signal section file; repeat for several")
@@ -25,7 +25,7 @@ def _view(argv: list[str]) -> int:
     vol_path = Path(a.volume)
     vol = signal_files.read(vol_path)
     if vol.attrs["uavrt_sim_schema"] != signal_files.VOLUME_SCHEMA:
-        print(f"uavrt-sim view: {vol_path} is a section file; give a volume first and the section with --section", file=sys.stderr)
+        print(f"{prog} view: {vol_path} is a section file; give a volume first and the section with --section", file=sys.stderr)
         return 2
     compare = None
     if a.compare:
@@ -33,12 +33,12 @@ def _view(argv: list[str]) -> int:
         try:
             core.check_same_grid(vol, compare)
         except core.GridMismatchError as exc:
-            print(f"uavrt-sim view: {exc}", file=sys.stderr)
+            print(f"{prog} view: {exc}", file=sys.stderr)
             return 2
     sections = [signal_files.read(s) for s in a.section]
     for s, sp in zip(sections, a.section):
         if s.attrs["uavrt_sim_schema"] != signal_files.SECTION_SCHEMA:
-            print(f"uavrt-sim view: {sp} is not a section file", file=sys.stderr)
+            print(f"{prog} view: {sp} is not a section file", file=sys.stderr)
             return 2
     pulses = core.read_pulses(a.pulses) if a.pulses else None
     html = page.build_page(vol, sections=sections, pulses=pulses, compare=compare, title=vol_path.name,
@@ -54,8 +54,8 @@ def _view(argv: list[str]) -> int:
     return 0
 
 
-def _figures(argv: list[str]) -> int:
-    ap = argparse.ArgumentParser(prog="uavrt-sim figures", description="Draw figures for papers (PNG and PDF).")
+def _figures(argv: list[str], prog: str = "rf-prop") -> int:
+    ap = argparse.ArgumentParser(prog=f"{prog} figures", description="Draw figures for papers (PNG and PDF).")
     ap.add_argument("files", nargs="+", help="signal volume or section files (.nc)")
     ap.add_argument("--out", required=True, metavar="FOLDER", help="folder for the figures")
     ap.add_argument("--tag", default="strongest", help="tag id for volume figures, or 'strongest' (default)")
@@ -71,11 +71,11 @@ def _figures(argv: list[str]) -> int:
     return 0
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: list[str] | None = None, *, prog: str = "rf-prop") -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     if argv and argv[0] == "view":
-        return _view(argv[1:])
+        return _view(argv[1:], prog)
     if argv and argv[0] == "figures":
-        return _figures(argv[1:])
-    print("usage: uavrt-sim view <volume> [options] | uavrt-sim figures <file>... --out <folder>", file=sys.stderr)
+        return _figures(argv[1:], prog)
+    print(f"usage: {prog} view <volume> [options] | {prog} figures <file>... --out <folder>", file=sys.stderr)
     return 2

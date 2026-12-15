@@ -92,13 +92,17 @@ def _mb(n: int) -> str:
     return f"{n / 1e6:.1f} MB"
 
 
-def load_target(path: str | Path) -> tuple[SiteSpec, tuple[str, ...], ScenarioSpec | None]:
-    """A scenario file gives its site and its elevation order; a site file gives every source it lists."""
+def load_target(path: str | Path, scenario_loader=None) -> tuple[SiteSpec, tuple[str, ...], ScenarioSpec | None]:
+    """A scenario file gives its site and its elevation order; a site file gives every source it lists.
+
+    A file with a "site" key is a scenario. scenario_loader reads it (default load_scenario);
+    projects with their own scenario format pass theirs.
+    """
     path = Path(path)
     with open(path, encoding="utf-8") as f:
         top = yaml.safe_load(f)
-    if isinstance(top, dict) and "tags" in top:
-        sc = load_scenario(path)
+    if isinstance(top, dict) and "site" in top:
+        sc = (scenario_loader or load_scenario)(path)
         return sc.site, tuple(elevation_order(sc)), sc
     site = load_site(path)
     return site, tuple(s.name for s in site.elevation_sources), None
@@ -165,22 +169,22 @@ def check_offline(site: SiteSpec, names: tuple[str, ...], scenario: ScenarioSpec
         msg = f"passed: opened {', '.join(names)} with the network blocked; ground at the reference point {h:.1f} m"
         if scenario is not None:
             lk = Link(scenario, dem=dem)
-            tag = scenario.tags[0]
-            # 400 m north-east of the first tag, 60 m up: inside the blend, so both models run.
+            tag = scenario.transmitters[0]
+            # 400 m north-east of the first transmitter, 60 m up: inside the blend, so both models run.
             d = 400.0
             lat, lon, _ = geometry.enu_to_geodetic(d * math.sin(math.pi / 4), d * math.cos(math.pi / 4), 0.0,
                                                    GeoPoint(tag.position.lat_deg, tag.position.lon_deg, 0.0))
             g = float(dem.elevation_amsl_m(lat, lon))
-            r = lk.received_power(tag, GeoPoint(float(lat), float(lon), g + 60.0 + scenario.receiver.antenna.height_below_drone_m),
+            r = lk.received_power(tag, GeoPoint(float(lat), float(lon), g + 60.0 + scenario.receiver.antenna.height_below_platform_m),
                                   provenance.LEVEL_NORTH)
-            msg += (f"; link model ran for tag {tag.id} at 400 m and 60 m up: {r.received_power_dbm:.1f} dBm "
+            msg += (f"; link model ran for transmitter {tag.id} at 400 m and 60 m up: {r.received_power_dbm:.1f} dBm "
                     f"(far-model weight {r.blend_weight:.2f})")
     return msg
 
 
-def prefetch(path: str | Path) -> PrefetchResult:
+def prefetch(path: str | Path, scenario_loader=None) -> PrefetchResult:
     """Download what the scenario's or site's elevation sources need, then check it offline."""
-    site, names, scenario = load_target(path)
+    site, names, scenario = load_target(path, scenario_loader)
     proj_folder = Path(pyproj.datadir.get_user_data_dir(create=True)).resolve()
     folders = [p for p in (site.data_folder, proj_folder) if p is not None]
     before = _snapshot(folders)

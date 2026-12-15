@@ -22,7 +22,7 @@ def utc_now() -> _dt.datetime:
 def code_version() -> str:
     """Package version plus the git commit of the code that ran, with '-dirty' for local edits."""
     try:
-        version = metadata.version("uavrt_sim")
+        version = metadata.version("rf_prop")
     except metadata.PackageNotFoundError:
         version = "unknown"
     here = Path(__file__).resolve().parent
@@ -33,7 +33,7 @@ def code_version() -> str:
         ).stdout.strip()
     except (OSError, subprocess.SubprocessError):
         commit = "no git"
-    return f"uavrt_sim {version}, git {commit}"
+    return f"rf_prop {version}, git {commit}"
 
 
 def _read_text(path: Path | None) -> str | None:
@@ -80,7 +80,7 @@ def common_attrs(scenario: ScenarioSpec, schema: str, sources_used: list[str], c
     return {
         "Conventions": "CF-1.8",
         "uavrt_sim_schema": schema,
-        "title": f"uavrt_sim {schema.split('/')[0].replace('_', ' ')} for scenario {scenario.name}",
+        "title": f"rf_prop {schema.split('/')[0].replace('_', ' ')} for scenario {scenario.name}",
         "source": "rf_prop.link.Link.received_power, evaluated point by point (rf_prop.maps)",
         "scenario_name": scenario.name,
         "scenario_path": str(scenario.path),
@@ -99,7 +99,7 @@ def common_attrs(scenario: ScenarioSpec, schema: str, sources_used: list[str], c
         "attitude_roll_deg": LEVEL_NORTH.roll_deg,
         "attitude_pitch_deg": LEVEL_NORTH.pitch_deg,
         "attitude_yaw_deg": LEVEL_NORTH.yaw_deg,
-        "antenna_height_below_drone_m": float(scenario.receiver.antenna.height_below_drone_m),
+        "antenna_height_below_drone_m": float(scenario.receiver.antenna.height_below_platform_m),
         "height_note": "height_agl_m is the drone antenna's height above the ground below it; the drone "
         "itself is antenna_height_below_drone_m higher",
         "minus_inf_note": "-inf dBm marks an exact null of the ideal antenna pattern (straight below a "

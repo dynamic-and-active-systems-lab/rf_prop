@@ -5,7 +5,7 @@
 name: cumbria-validation
 seed: 20251121
 site: ../sites/cumbria-graythwaite/site.yaml
-tags:
+transmitters:
   - id: tag-a                       # TestTagA, under a tree's root ball
     lat_deg: 54.326601              # validation/cumbria/tags.yaml (notebook)
     lon_deg: -2.9684094
@@ -33,7 +33,7 @@ receiver:
   antenna:
     pattern: half_wave_dipole       # PHW150C on its coax, textbook pattern (DESIGN.md section 10)
     mount: hanging
-    height_below_drone_m: 4.6       # 15 ft of RG-316 (flights.yaml); the whip's own length is ignored
+    height_below_platform_m: 4.6       # 15 ft of RG-316 (flights.yaml); the whip's own length is ignored
 propagation:
   # The site's default elevation order: Environment Agency 1 m lidar, then GLO-30.
   terrain_model: p1812

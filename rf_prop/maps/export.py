@@ -225,7 +225,7 @@ def write_kmz(ds: xr.Dataset, path: Path, height_m: float | None = None) -> Path
         "<Document>",
         f"<name>{name}: median received power</name>",
         "<description>" + escape(
-            f"Median received power at the receiver input, dBm, from uavrt_sim ({ds.attrs.get('code_version', '')}), "
+            f"Median received power at the receiver input, dBm, from rf_prop ({ds.attrs.get('code_version', '')}), "
             f"created {ds.attrs.get('created_utc', '')}. Drone {ds.attrs.get('attitude', 'level, heading north')}. "
             "Heights are the drone antenna's height above the ground below it. Colors run from "
             f"{lo:.0f} dBm (dark purple) to {hi:.0f} dBm (yellow); lower values are dark purple too; blank cells "
