@@ -6,8 +6,8 @@ import numpy as np
 import pytest
 from pyproj import Transformer
 
-from uavrt_sim.models import geometry
-from uavrt_sim.models.types import Attitude, GeoPoint
+from rf_prop import geometry
+from rf_prop.types import Attitude, GeoPoint
 
 DATA = Path(__file__).parent / "data" / "geometry"
 

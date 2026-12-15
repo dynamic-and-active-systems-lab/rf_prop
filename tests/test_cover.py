@@ -6,8 +6,8 @@ import math
 import numpy as np
 import pytest
 
-from uavrt_sim.models import cover
-from uavrt_sim.models.scenario import TagCoverSpec
+from rf_prop import cover
+from rf_prop.scenario import TagCoverSpec
 
 F_HZ = 173.705e6
 

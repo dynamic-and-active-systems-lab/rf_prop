@@ -1,4 +1,4 @@
-"""Tests for the ITU-R P.1812 wrapper in uavrt_sim.models.terrain_model.
+"""Tests for the ITU-R P.1812 wrapper in rf_prop.terrain_model.
 
 The reference tests run the ITU's own validation examples for P.1812-8 (tests/data/terrain_model,
 see SOURCE.md there) through the wrapper and compare with the ITU's published basic transmission
@@ -14,8 +14,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from uavrt_sim.models import terrain_model as tm
-from uavrt_sim.models.types import TerrainProfile
+from rf_prop import terrain_model as tm
+from rf_prop.types import TerrainProfile
 
 DATA_DIR = Path(__file__).parent / "data" / "terrain_model" / "itu_p1812_8"
 PROFILE_DIR = DATA_DIR / "validation_profiles"
@@ -660,9 +660,9 @@ def test_refractivity_outside_the_maps_raises(name, value):
 
 def test_map_limits_contain_the_ponui_and_cumbria_site_files():
     """The site files' values (sites/*/site.yaml) are inside the accepted range."""
-    from uavrt_sim.models import scenario
+    from rf_prop import scenario
 
-    sites_dir = Path(__file__).parent.parent / "sites"
+    sites_dir = Path(__file__).parent / "data" / "sites"
     for name in ("ponui", "cumbria-ambleside"):
         site = scenario.load_site(sites_dir / name / "site.yaml")
         assert site.refractivity_lapse_n_units_per_km is not None

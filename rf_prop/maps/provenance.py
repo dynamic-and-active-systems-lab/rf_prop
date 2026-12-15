@@ -9,8 +9,8 @@ from pathlib import Path
 
 import yaml
 
-from ..models.scenario import ScenarioSpec, elevation_order
-from ..models.types import Attitude
+from ..scenario import ScenarioSpec, elevation_order
+from ..types import Attitude
 
 LEVEL_NORTH = Attitude(roll_deg=0.0, pitch_deg=0.0, yaw_deg=0.0)
 
@@ -81,7 +81,7 @@ def common_attrs(scenario: ScenarioSpec, schema: str, sources_used: list[str], c
         "Conventions": "CF-1.8",
         "uavrt_sim_schema": schema,
         "title": f"uavrt_sim {schema.split('/')[0].replace('_', ' ')} for scenario {scenario.name}",
-        "source": "uavrt_sim.models.link.Link.received_power, evaluated point by point (uavrt_sim.maps)",
+        "source": "rf_prop.link.Link.received_power, evaluated point by point (rf_prop.maps)",
         "scenario_name": scenario.name,
         "scenario_path": str(scenario.path),
         "scenario_yaml": sc_text,

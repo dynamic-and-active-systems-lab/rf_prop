@@ -23,10 +23,10 @@ import rasterio
 import yaml
 from pyproj import CRS, Transformer
 
-from ..models import geometry, terrain
-from ..models.link import Link
-from ..models.scenario import ScenarioSpec, SiteSpec, elevation_order, load_scenario, load_site
-from ..models.types import GeoPoint
+from .. import geometry, terrain
+from ..link import Link
+from ..scenario import ScenarioSpec, SiteSpec, elevation_order, load_scenario, load_site
+from ..types import GeoPoint
 from . import provenance
 
 log = logging.getLogger(__name__)
@@ -42,7 +42,7 @@ def offline():
     and Python's socket connections and name lookups raise NetworkBlocked."""
 
     def refuse(*_a, **_k):
-        raise NetworkBlocked("network access is blocked (uavrt_sim.maps.prefetch.offline)")
+        raise NetworkBlocked("network access is blocked (rf_prop.maps.prefetch.offline)")
 
     was_enabled = pyproj.network.is_network_enabled()
     saved = (socket.socket.connect, socket.socket.connect_ex, socket.create_connection, socket.getaddrinfo)

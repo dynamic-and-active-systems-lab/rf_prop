@@ -11,12 +11,12 @@ import sys
 
 # subcommand: (module providing main(argv), task that writes it, one-line help)
 COMMANDS = {
-    "prefetch": ("uavrt_sim.maps.cli", "w2-1", "download everything a site needs, for offline use"),
-    "volume": ("uavrt_sim.maps.cli", "w2-1", "compute a signal volume for a scenario"),
-    "section": ("uavrt_sim.maps.cli", "w2-1", "compute a signal cross-section along a line"),
-    "export": ("uavrt_sim.maps.cli", "w2-1", "write GeoTIFF and KMZ slices of a volume"),
-    "view": ("uavrt_sim.viz.cli", "w2-3", "build the offline browser viewer for a volume"),
-    "figures": ("uavrt_sim.viz.cli", "w2-3", "draw paper figures from a volume or section"),
+    "prefetch": ("rf_prop.maps.cli", "w2-1", "download everything a site needs, for offline use"),
+    "volume": ("rf_prop.maps.cli", "w2-1", "compute a signal volume for a scenario"),
+    "section": ("rf_prop.maps.cli", "w2-1", "compute a signal cross-section along a line"),
+    "export": ("rf_prop.maps.cli", "w2-1", "write GeoTIFF and KMZ slices of a volume"),
+    "view": ("rf_prop.viz.cli", "w2-3", "build the offline browser viewer for a volume"),
+    "figures": ("rf_prop.viz.cli", "w2-3", "draw paper figures from a volume or section"),
 }
 
 

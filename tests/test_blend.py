@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from uavrt_sim.models.blend import blend_loss_db, blend_weight
+from rf_prop.blend import blend_loss_db, blend_weight
 
 
 def test_weight_ends_and_middle():

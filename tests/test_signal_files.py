@@ -4,7 +4,7 @@ import pytest
 xr = pytest.importorskip("xarray")
 pytest.importorskip("h5netcdf")
 
-from uavrt_sim.io import signal_files as sf  # noqa: E402
+from rf_prop.io import signal_files as sf  # noqa: E402
 
 
 def test_synthetic_volume_round_trip(tmp_path):

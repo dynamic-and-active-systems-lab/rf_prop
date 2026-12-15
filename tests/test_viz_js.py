@@ -11,7 +11,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from uavrt_sim.viz import core
+from rf_prop.viz import core
 
 JS = Path(core.__file__).with_name("viewer.js")
 NODE = shutil.which("node")

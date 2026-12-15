@@ -1,7 +1,7 @@
 """Tests for the paper figures (`uavrt-sim figures`)."""
 
-from uavrt_sim import cli
-from uavrt_sim.io import signal_files as sf
+from rf_prop import cli
+from rf_prop.io import signal_files as sf
 
 
 def test_figures_for_a_synthetic_volume_and_section(tmp_path):

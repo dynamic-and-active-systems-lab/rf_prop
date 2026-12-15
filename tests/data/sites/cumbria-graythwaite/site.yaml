@@ -1,0 +1,33 @@
+# Graythwaite, Cumbria, west of Windermere: the 2025-11-21 validation flights (three surveys at
+# 200, 300 and 400 ft over two test tags under burrows; task w1-5, validation/cumbria/), the range
+# line and long-range flight of the same day (task w2-4), and Hazel's dropped collar (task w2-5).
+# Reference point: the take-off point (54.327978, -2.970650; British National Grid E 336972,
+# N 492924). Bounds: E 334.5 to 339.5 km, N 486 to 495 km. Extended south on 2026-12-07 from N 491
+# km to take in Hazel's dropped collar of 2025-11-20 (validation/cumbria-dropped-tag/, N 486783 to
+# 487169) with tile SD38ne. The bounds plus the 1 km margin the elevation code reads stay inside
+# the seven Environment Agency tiles below, except west of E 335 km south of N 490 km (tile
+# SD38nw, not held), where GLO-30 is used.
+name: cumbria-graythwaite
+reference: {lat_deg: 54.327978, lon_deg: -2.970650}
+bounds: {south_deg: 54.265, north_deg: 54.345, west_deg: -3.007, east_deg: -2.933}
+
+# Every elevation dataset available here. A scenario picks which to use, in priority order.
+elevation_sources:
+  - name: glo30
+    type: copernicus_glo30          # what TagTracker uses; treetops in forest
+    vertical_datum: egm2008
+    surface: surface
+  - name: ea_lidar_dtm_1m
+    type: file                      # England, Environment Agency LIDAR Composite DTM 2022, 1 m
+    path: ea_lidar_dtm_1m/*.tif     # in the data folder: SD39sw, SD39se, SD49sw, SD39nw, SD39ne, SD49nw, SD38ne
+    vertical_datum: odn
+    surface: bare_earth
+default_elevation: [ea_lidar_dtm_1m, glo30]
+
+# Median refractivity from the ITU-R P.1812 maps, looked up for Cumbria near Ambleside by task
+# w1-3; 12 km away, so the same to the precision that matters (a guess, not looked up here).
+refractivity: {lapse_n_units_per_km: 40.4, sea_level_n_units: 323.0}
+
+# Guesses until checked on the ground.
+ground_type: wet_ground
+clutter: {clutter_class: forest, height_m: 15}

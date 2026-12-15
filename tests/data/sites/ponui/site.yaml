@@ -1,0 +1,25 @@
+# Ponui Island, New Zealand: kiwi fieldwork, March 2027.
+# Reference point and bounds from task w2-5 (the March 2025 kiwi searches); with the 1 km margin
+# they stay inside the four LINZ tiles held. Ground and clutter are still guesses.
+name: ponui
+reference: {lat_deg: -36.8850, lon_deg: 175.1825}
+bounds: {south_deg: -36.895, north_deg: -36.875, west_deg: 175.170, east_deg: 175.195}
+
+# Every elevation dataset available here. A scenario picks which to use, in priority order.
+elevation_sources:
+  - name: glo30
+    type: copernicus_glo30          # what TagTracker uses; treetops in forest
+    vertical_datum: egm2008
+    surface: surface
+  - name: linz_lidar_dem_1m
+    type: file                      # LINZ "Auckland Part 2 LiDAR 1m DEM (2024)", covers Ponui (task w1-1)
+    path: linz_lidar_dem_1m/*.tif   # in the data folder: tiles BA33_10000_0403, 0404, 0503, 0504
+    vertical_datum: nzvd2016
+    surface: bare_earth
+default_elevation: [linz_lidar_dem_1m, glo30]
+
+# Median refractivity from the ITU-R P.1812 maps at the site (task w1-3, 2026-12-06).
+refractivity: {lapse_n_units_per_km: 43.3, sea_level_n_units: 333.7}
+
+ground_type: medium_dry_ground
+clutter: {clutter_class: scrub, height_m: 4}

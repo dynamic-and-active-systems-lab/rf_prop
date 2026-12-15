@@ -1,4 +1,4 @@
-"""Tests for uavrt_sim.models.antenna (task w1-4).
+"""Tests for rf_prop.antenna (task w1-4).
 
 What each group checks, and against what:
 - Closed-form patterns: peak gains against the textbook values (0, 1.76 and 2.15 dBi) and
@@ -19,8 +19,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from uavrt_sim.models import antenna
-from uavrt_sim.models.types import Attitude
+from rf_prop import antenna
+from rf_prop.types import Attitude
 
 DATA = Path(__file__).parent / "data" / "antenna"
 LEVEL = Attitude(roll_deg=0.0, pitch_deg=0.0, yaw_deg=0.0)

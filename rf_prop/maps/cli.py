@@ -15,7 +15,7 @@ import time
 from pathlib import Path
 
 from ..io import signal_files
-from ..models.scenario import data_dir, load_scenario
+from ..scenario import data_dir, load_scenario
 from . import export as export_mod
 from . import prefetch as prefetch_mod
 from . import provenance
@@ -96,7 +96,7 @@ def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(list(sys.argv[1:] if argv is None else argv))
     # Progress from this package always; model details only with --verbose.
     logging.basicConfig(level=logging.INFO if args.verbose else logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
-    logging.getLogger("uavrt_sim.maps").setLevel(logging.INFO)
+    logging.getLogger("rf_prop.maps").setLevel(logging.INFO)
 
     if args.command == "prefetch":
         result = prefetch_mod.prefetch(args.file)

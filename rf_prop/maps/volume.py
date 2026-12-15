@@ -34,10 +34,10 @@ import xarray as xr
 from pyproj import Geod
 
 from ..io import signal_files
-from ..models import geometry
-from ..models.link import Link
-from ..models.scenario import ScenarioSpec, TagSpec
-from ..models.types import GeoPoint
+from .. import geometry
+from ..link import Link
+from ..scenario import ScenarioSpec, TagSpec
+from ..types import GeoPoint
 from . import provenance
 
 log = logging.getLogger(__name__)

@@ -17,10 +17,10 @@ import pytest
 import rasterio
 from rasterio.transform import from_origin
 
-from uavrt_sim.maps import prefetch, volume
-from uavrt_sim.models import terrain
-from uavrt_sim.models.link import Link
-from uavrt_sim.models.scenario import load_scenario
+from rf_prop.maps import prefetch, volume
+from rf_prop import terrain
+from rf_prop.link import Link
+from rf_prop.scenario import load_scenario
 
 LAT0, LON0 = 54.5, -2.5
 TILE = terrain.glo30_tile_id(54, -3)

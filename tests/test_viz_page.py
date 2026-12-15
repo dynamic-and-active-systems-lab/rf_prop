@@ -9,9 +9,9 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from uavrt_sim import cli
-from uavrt_sim.io import signal_files as sf
-from uavrt_sim.viz import core, page
+from rf_prop import cli
+from rf_prop.io import signal_files as sf
+from rf_prop.viz import core, page
 
 DATA = Path(__file__).parent / "data" / "viz"
 

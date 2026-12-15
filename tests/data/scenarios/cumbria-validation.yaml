@@ -1,0 +1,43 @@
+# The two test tags flown over at Graythwaite, Cumbria, on 2025-11-21 (task w1-5's validation
+# dataset, validation/cumbria/). Positions are the field notebook's, as in
+# validation/cumbria/tags.yaml. Everything marked GUESS was not measured or recorded; change it
+# when better values exist.
+name: cumbria-validation
+seed: 20251121
+site: ../sites/cumbria-graythwaite/site.yaml
+tags:
+  - id: tag-a                       # TestTagA, under a tree's root ball
+    lat_deg: 54.326601              # validation/cumbria/tags.yaml (notebook)
+    lon_deg: -2.9684094
+    height_agl_m: 0.05              # GUESS: tags.yaml assumes 0 (lying on the ground); 5 cm puts the
+                                    # whip just above it. At 100 m range and 60 m up this is 3 dB
+                                    # stronger than 0 m with horizontal polarization (two-ray model).
+    frequency_hz: 173.705e6         # tags.yaml nominal_frequency_hz
+    eirp_dbm: -20                   # GUESS: transmit power and make not recorded (tags.yaml)
+    polarization: horizontal        # tags lie on the ground (INTERFACES section 6, rule 2); the whip's
+                                    # direction was not recorded
+    polarization_loss_max_db: 10    # GUESS
+  - id: tag-b                       # TestTagB, under rocks
+    lat_deg: 54.327254              # validation/cumbria/tags.yaml (notebook)
+    lon_deg: -2.966997
+    height_agl_m: 0.05              # GUESS, as for tag-a
+    frequency_hz: 173.874e6         # tags.yaml nominal_frequency_hz
+    eirp_dbm: -20                   # GUESS
+    polarization: horizontal
+    polarization_loss_max_db: 10    # GUESS
+receiver:
+  type: airspy_mini                 # validation/cumbria/flights.yaml, common.receiver
+  noise_floor_dbm_per_hz: -158      # median noise_dbm_per_hz of validation/cumbria/pulses.csv (-158.3,
+                                    # 3247 pulses, range -168.8 to -151.2); measured, not a guess
+  cable_loss_db: 1.0                # GUESS: 4.6 m of RG-316 at 173 MHz, not measured (flights.yaml)
+  antenna:
+    pattern: half_wave_dipole       # PHW150C on its coax, textbook pattern (DESIGN.md section 10)
+    mount: hanging
+    height_below_drone_m: 4.6       # 15 ft of RG-316 (flights.yaml); the whip's own length is ignored
+propagation:
+  # The site's default elevation order: Environment Agency 1 m lidar, then GLO-30.
+  terrain_model: p1812
+  blend_start_m: 250                # the contract's defaults (DESIGN.md section 8)
+  blend_end_m: 500
+  location_pct: 50
+  time_pct: 50

@@ -9,7 +9,7 @@ import inspect
 
 import pytest
 
-from uavrt_sim.models import antenna, blend, geometry, link, rng, scenario, terrain, terrain_model, tworay
+from rf_prop import antenna, blend, geometry, link, rng, scenario, terrain, terrain_model, tworay
 
 CONTRACT = {
     geometry: {
@@ -85,14 +85,14 @@ def test_link_class():
 
 
 def test_cli_dispatches_known_commands():
-    from uavrt_sim import cli
+    from rf_prop import cli
 
     assert set(cli.COMMANDS) == {"prefetch", "volume", "section", "export", "view", "figures"}
     assert cli.main([]) == 0
 
 
 def test_signal_file_layout_names():
-    from uavrt_sim.io import signal_files as sf
+    from rf_prop.io import signal_files as sf
 
     assert sf.VOLUME_SCHEMA == "signal_volume/1" and sf.SECTION_SCHEMA == "signal_section/1"
 

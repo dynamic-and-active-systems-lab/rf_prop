@@ -15,9 +15,9 @@ from pyproj import Transformer
 from rasterio.enums import MaskFlags
 from rasterio.transform import Affine
 
-from uavrt_sim.models import geometry, scenario, terrain
-from uavrt_sim.models.scenario import Bounds, ElevationSource, SiteSpec
-from uavrt_sim.models.types import ClutterSpec, GeoPoint
+from rf_prop import geometry, scenario, terrain
+from rf_prop.scenario import Bounds, ElevationSource, SiteSpec
+from rf_prop.types import ClutterSpec, GeoPoint
 
 # --- helpers -------------------------------------------------------------------------------------
 
@@ -420,7 +420,7 @@ def test_pattern_matching_nothing_is_the_missing_file_error(tmp_path, make_folde
 def test_site_file_glob_is_read_from_the_data_folder(tmp_path, monkeypatch):
     """The Cumbria site file's lidar pattern resolves inside $UAVRT_SIM_DATA, and every tile is found."""
     monkeypatch.setenv(scenario.DATA_DIR_ENV, str(tmp_path))
-    site = scenario.load_site(Path(__file__).resolve().parents[1] / "sites" / "cumbria-ambleside" / "site.yaml")
+    site = scenario.load_site(Path(__file__).resolve().parent / "data" / "sites" / "cumbria-ambleside" / "site.yaml")
     assert site.data_folder == tmp_path.resolve() / "cumbria-ambleside"
     write_utm_tiles(site.data_folder / "ea_lidar_dtm_1m", COLS, ROWS)
     spec = next(s for s in site.elevation_sources if s.name == "ea_lidar_dtm_1m")
@@ -670,7 +670,7 @@ def test_real_lidar_in_the_data_folder(site_name, lidar, n_files):
     height above the ellipsoid); the canopy alone puts GLO-30 up to about 19 m above bare earth
     (99th percentile at Ponui, task w1-1).
     """
-    site = scenario.load_site(Path(__file__).resolve().parents[1] / "sites" / site_name / "site.yaml")
+    site = scenario.load_site(Path(__file__).resolve().parent / "data" / "sites" / site_name / "site.yaml")
     spec = next(s for s in site.elevation_sources if s.name == lidar)
     try:
         paths = terrain._file_paths(spec, site)

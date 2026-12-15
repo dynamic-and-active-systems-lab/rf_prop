@@ -2,9 +2,9 @@ from pathlib import Path
 
 import pytest
 
-from uavrt_sim.models.scenario import ScenarioError, load_scenario
+from rf_prop.scenario import ScenarioError, load_scenario
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parent / "data"
 
 
 def test_example_loads():
@@ -27,7 +27,7 @@ def test_misspelled_unit_is_rejected(tmp_path):
 
 
 def test_elevation_order_default_and_override():
-    from uavrt_sim.models.scenario import elevation_order, with_elevation
+    from rf_prop.scenario import elevation_order, with_elevation
 
     s = load_scenario(ROOT / "scenarios" / "example-ponui.yaml")
     assert elevation_order(s) == ("glo30",)
@@ -37,7 +37,7 @@ def test_elevation_order_default_and_override():
 
 
 def test_site_default_used_when_scenario_does_not_choose(tmp_path):
-    from uavrt_sim.models.scenario import elevation_order, with_elevation
+    from rf_prop.scenario import elevation_order, with_elevation
 
     text = (ROOT / "scenarios" / "example-ponui.yaml").read_text()
     text = text.replace("../sites/ponui/site.yaml", str(ROOT / "sites" / "cumbria-ambleside" / "site.yaml"))
@@ -54,7 +54,7 @@ def test_site_default_used_when_scenario_does_not_choose(tmp_path):
 
 
 def test_data_dir_follows_environment(monkeypatch, tmp_path):
-    from uavrt_sim.models.scenario import data_dir, load_site
+    from rf_prop.scenario import data_dir, load_site
 
     monkeypatch.setenv("UAVRT_SIM_DATA", str(tmp_path))
     assert data_dir() == tmp_path.resolve()

@@ -1,0 +1,27 @@
+# Cumbria, near Ambleside: pine marten fieldwork, November 2025 (for example the Day 8 flights of
+# 2025-11-24). NOT the validation flights: those were at Graythwaite, 12 km south, in
+# sites/cumbria-graythwaite/ (task w1-5). Reference point and bounds approximate; ground and
+# clutter are guesses until someone checks.
+name: cumbria-ambleside
+reference: {lat_deg: 54.43, lon_deg: -2.96}
+bounds: {south_deg: 54.40, north_deg: 54.46, west_deg: -3.01, east_deg: -2.91}
+
+# Every elevation dataset available here. A scenario picks which to use, in priority order.
+elevation_sources:
+  - name: glo30
+    type: copernicus_glo30          # what TagTracker uses; treetops in forest
+    vertical_datum: egm2008
+    surface: surface
+  - name: ea_lidar_dtm_1m
+    type: file                      # England, Environment Agency LIDAR Composite DTM 2022, 1 m
+    path: ea_lidar_dtm_1m/*.tif     # in the data folder: tiles NY30sw, NY30nw, NY30se, NY30ne, NY40sw, NY40nw
+    vertical_datum: odn
+    surface: bare_earth
+# Lidar first where it exists, GLO-30 elsewhere. Scenarios can override this.
+default_elevation: [ea_lidar_dtm_1m, glo30]
+
+# Median refractivity from the ITU-R P.1812 maps at the site (task w1-3, 2026-12-06).
+refractivity: {lapse_n_units_per_km: 40.4, sea_level_n_units: 323.0}
+
+ground_type: wet_ground
+clutter: {clutter_class: forest, height_m: 15}

@@ -13,8 +13,8 @@ import pytest
 rasterio = pytest.importorskip("rasterio")
 from rasterio.transform import from_origin  # noqa: E402
 
-from uavrt_sim.models import geometry, link, terrain_model, tworay  # noqa: E402
-from uavrt_sim.models.scenario import (  # noqa: E402
+from rf_prop import geometry, link, terrain_model, tworay  # noqa: E402
+from rf_prop.scenario import (  # noqa: E402
     AntennaSpec,
     Bounds,
     ElevationSource,
@@ -24,7 +24,7 @@ from uavrt_sim.models.scenario import (  # noqa: E402
     SiteSpec,
     TagSpec,
 )
-from uavrt_sim.models.types import Attitude, ClutterSpec, GeoPoint  # noqa: E402
+from rf_prop.types import Attitude, ClutterSpec, GeoPoint  # noqa: E402
 
 LAT0, LON0 = 54.43, -2.96
 F_HZ = 173.3e6
@@ -143,8 +143,8 @@ def test_site_clutter_stays_off_the_path_by_default(tmp_path, monkeypatch):
 
 
 def test_tag_cover_loss_is_subtracted_and_grows_at_low_angles(tmp_path):
-    from uavrt_sim.models import cover
-    from uavrt_sim.models.scenario import TagCoverSpec
+    from rf_prop import cover
+    from rf_prop.scenario import TagCoverSpec
 
     site = flat_site(tmp_path)
     bare_sc, bare_tag = scenario(site)
@@ -228,7 +228,7 @@ def test_uphill_drone_uses_heights_above_the_slope(tmp_path):
 def test_dipole_null_and_offset_peak(tmp_path):
     from dataclasses import replace
 
-    from uavrt_sim.models.scenario import AntennaSpec
+    from rf_prop.scenario import AntennaSpec
 
     sc, tag = scenario(flat_site(tmp_path))
     sc = replace(sc, receiver=replace(sc.receiver, antenna=AntennaSpec("half_wave_dipole", "hanging", 0.0)))

@@ -14,8 +14,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from uavrt_sim.models import tworay
-from uavrt_sim.models.types import GroundConstants
+from rf_prop import tworay
+from rf_prop.types import GroundConstants
 
 DATA = Path(__file__).parent / "data" / "tworay"
 F_HZ = 150e6

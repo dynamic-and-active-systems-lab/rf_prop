@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from uavrt_sim.models.rng import stream
+from rf_prop.rng import stream
 
 
 def test_same_seed_and_name_repeat():

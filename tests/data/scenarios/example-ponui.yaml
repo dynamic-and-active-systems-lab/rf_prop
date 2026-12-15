@@ -1,0 +1,35 @@
+# Example scenario, to show the format. Every number is a placeholder, not a recommendation,
+# except the tag's position: where Mauri was found in a burrow on 2025-03-23 (validation/ponui/tags.yaml).
+name: example-ponui
+seed: 12345
+site: ../sites/ponui/site.yaml
+tags:
+  - id: kiwi-1
+    lat_deg: -36.886383
+    lon_deg: 175.178570
+    height_agl_m: 0.05
+    frequency_hz: 150.123e6
+    eirp_dbm: -20
+    polarization: vertical
+    polarization_loss_max_db: 10
+    pulse: {width_s: 0.017, rise_s: 0.001, frequency_offset_hz: 600}
+    timing: {interval_s: 2.0, interval_error_s: 0.003, jitter: {type: uniform, low_s: 0, high_s: 0.120}}
+receiver:
+  type: hf_plus
+  noise_floor_dbm_per_hz: -160
+  cable_loss_db: 1.0
+  tuned_frequency_hz: 150.123e6     # used by the SITL injector only if it misses the start of detection
+  antenna:
+    pattern: half_wave_dipole
+    mount: hanging
+    height_below_drone_m: 4.6
+propagation:
+  elevation: [glo30]                # priority order; leave out to use the site's default_elevation
+  terrain_model: p1812
+  blend_start_m: 250
+  blend_end_m: 500
+  location_pct: 50
+  time_pct: 50
+fading:
+  k_factor_db: {min: 3, max: 12}
+  shadowing_sigma_db: {min: 4, max: 8}

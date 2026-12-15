@@ -18,14 +18,14 @@ import rasterio
 from pyproj import Transformer
 from rasterio.transform import from_origin
 
-from uavrt_sim import cli as top_cli
-from uavrt_sim.io import signal_files
-from uavrt_sim.maps import cli as maps_cli
-from uavrt_sim.maps import export, volume
-from uavrt_sim.models import geometry
-from uavrt_sim.models.link import Link
-from uavrt_sim.models.scenario import load_scenario
-from uavrt_sim.models.types import Attitude, GeoPoint
+from rf_prop import cli as top_cli
+from rf_prop.io import signal_files
+from rf_prop.maps import cli as maps_cli
+from rf_prop.maps import export, volume
+from rf_prop import geometry
+from rf_prop.link import Link
+from rf_prop.scenario import load_scenario
+from rf_prop.types import Attitude, GeoPoint
 
 LAT0, LON0 = 54.5, -2.5
 EDGE_LON = -2.488  # no elevation data east of this (about 780 m east of the reference point)

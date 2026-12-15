@@ -3,8 +3,8 @@
 import numpy as np
 import pytest
 
-from uavrt_sim.io.signal_files import synthetic_volume
-from uavrt_sim.viz import core
+from rf_prop.io.signal_files import synthetic_volume
+from rf_prop.viz import core
 
 HEIGHTS = (10.0, 20.0, 40.0, 60.0, 90.0, 120.0)
 
