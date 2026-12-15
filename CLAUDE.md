@@ -8,8 +8,8 @@ to Claude Code, Codex, Copilot, Cursor or a person.
 ## Who depends on this
 
 uavrt_sim (github.com/dynamic-and-active-systems-lab/uavrt_sim, public) depends on rf_prop,
-pinned to a release tag, and so will other projects of the lab. This repository is private for
-now. That makes two rules stricter here than in uavrt_sim:
+pinned to a release tag, and so will other projects of the lab. This repository is public. That
+makes two rules stricter here than in uavrt_sim:
 
 - **The contract is a promise to other repositories.** Anything `docs/INTERFACES.md` or
   `tests/test_contract.py` names is public. Do not change it in a task; if it must change, say so
