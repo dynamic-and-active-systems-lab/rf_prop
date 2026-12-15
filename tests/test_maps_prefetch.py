@@ -56,9 +56,9 @@ def write_files(root: Path) -> Path:
     sc = root / "scenario.yaml"
     sc.write_text(
         "name: glo-test\nseed: 1\nsite: site.yaml\n"
-        f"tags:\n  - {{id: t, lat_deg: {LAT0 + 0.001}, lon_deg: {LON0 + 0.001}, height_agl_m: 0.05, frequency_hz: 150.0e6, eirp_dbm: -20}}\n"
+        f"transmitters:\n  - {{id: t, lat_deg: {LAT0 + 0.001}, lon_deg: {LON0 + 0.001}, height_agl_m: 0.05, frequency_hz: 150.0e6, eirp_dbm: -20}}\n"
         "receiver:\n  type: hf_plus\n  noise_floor_dbm_per_hz: -160\n"
-        "  antenna: {pattern: half_wave_dipole, mount: hanging, height_below_drone_m: 4.6}\n"
+        "  antenna: {pattern: half_wave_dipole, mount: hanging, height_below_platform_m: 4.6}\n"
     )
     return sc
 

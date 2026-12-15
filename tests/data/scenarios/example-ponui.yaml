@@ -3,7 +3,7 @@
 name: example-ponui
 seed: 12345
 site: ../sites/ponui/site.yaml
-tags:
+transmitters:
   - id: kiwi-1
     lat_deg: -36.886383
     lon_deg: 175.178570
@@ -12,17 +12,14 @@ tags:
     eirp_dbm: -20
     polarization: vertical
     polarization_loss_max_db: 10
-    pulse: {width_s: 0.017, rise_s: 0.001, frequency_offset_hz: 600}
-    timing: {interval_s: 2.0, interval_error_s: 0.003, jitter: {type: uniform, low_s: 0, high_s: 0.120}}
 receiver:
   type: hf_plus
   noise_floor_dbm_per_hz: -160
   cable_loss_db: 1.0
-  tuned_frequency_hz: 150.123e6     # used by the SITL injector only if it misses the start of detection
   antenna:
     pattern: half_wave_dipole
     mount: hanging
-    height_below_drone_m: 4.6
+    height_below_platform_m: 4.6
 propagation:
   elevation: [glo30]                # priority order; leave out to use the site's default_elevation
   terrain_model: p1812

@@ -1,4 +1,4 @@
-"""Shared data types for the uavrt_sim model library.
+"""Shared data types for rf_prop.
 
 Owned by the coordinator. Tasks read this file; they do not edit it. To change a type, write a
 request under "For the coordinator" in its report (docs/reports/). The conventions behind every field are in docs/INTERFACES.md.

@@ -1,5 +1,8 @@
 """The interface contract, as a test. Owned by the coordinator; tasks never edit it.
 
+uavrt_sim and other projects build on these names: a change here is a breaking change for
+them and needs a new major version (docs/INTERFACES.md, "Versions").
+
 Checks that every public function in docs/INTERFACES.md exists with exactly the agreed argument
 names, in order. Passes for stubs and must keep passing once a module is implemented. If a task
 believes a signature is wrong, it says so in its report (docs/reports/) instead of changing it.
@@ -58,8 +61,9 @@ CONTRACT = {
         "elevation_order": ["scenario"],
         "with_elevation": ["scenario", "names"],
         "data_dir": [],
+        "scenario_from_dict": ["d", "path"],
     },
-    link: {"received_power": ["scenario", "tag", "drone", "attitude"]},
+    link: {"received_power": ["scenario", "transmitter", "platform", "attitude"]},
 }
 
 CASES = [(mod, name, params) for mod, funcs in CONTRACT.items() for name, params in funcs.items()]
@@ -81,7 +85,24 @@ def test_dem_methods():
 
 def test_link_class():
     assert list(inspect.signature(link.Link).parameters) == ["scenario", "dem"]
-    assert list(inspect.signature(link.Link.received_power).parameters) == ["self", "tag", "drone", "attitude"]
+    assert list(inspect.signature(link.Link.received_power).parameters) == ["self", "transmitter", "platform", "attitude"]
+
+
+def test_spec_fields():
+    def fields(cls):
+        return list(cls.__dataclass_fields__)
+
+    assert fields(scenario.TransmitterSpec) == ["id", "position", "height_agl_m", "frequency_hz", "eirp_dbm",
+                                                "polarization", "polarization_loss_max_db", "clutter", "cover"]
+    assert fields(scenario.CoverSpec) == ["canopy_height_m", "extent_m", "specific_attenuation_db_per_m", "max_attenuation_db"]
+    assert fields(scenario.AntennaSpec) == ["pattern", "mount", "height_below_platform_m"]
+    assert fields(scenario.ReceiverSpec) == ["type", "noise_floor_dbm_per_hz", "cable_loss_db", "antenna"]
+    assert fields(scenario.ScenarioSpec) == ["name", "path", "seed", "site", "transmitters", "receiver", "propagation", "fading"]
+    lr = fields(link.LinkResult)
+    for name in ("received_power_dbm", "ground_distance_m", "slant_range_m", "elevation_at_rx_deg", "azimuth_rx_to_tx_deg",
+                 "tx_ground_amsl_m", "rx_height_above_tx_ground_m", "rx_gain_direct_dbi", "near_loss_db", "far_loss_db",
+                 "blend_weight", "blended_loss_db", "polarization_loss_db", "cable_loss_db", "tx_cover_loss_db"):
+        assert name in lr, name
 
 
 def test_cli_dispatches_known_commands():

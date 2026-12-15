@@ -27,4 +27,4 @@ pip install -e '.[test]'
 python -m pytest -m "not network"
 ```
 
-Large terrain data lives in `$RF_PROP_DATA` (see `rf_prop/scenario.py`, `data_dir`).
+Large terrain data lives in `$RF_PROP_DATA`, or in `~/uavrt_sim_data` where that already exists (`rf_prop.scenario.data_dir`). The contract is `docs/INTERFACES.md`; how to work here is `CLAUDE.md`.

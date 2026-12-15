@@ -1,7 +1,7 @@
 """The signal volume and signal section files. Owned by the coordinator.
 
-These are the hand-off between computing (task w2-1, uavrt_sim/maps) and viewing (task w2-3,
-uavrt_sim/viz), so both can be built at once. The layout is in docs/INTERFACES.md section 7,
+These are the hand-off between computing (rf_prop/maps) and viewing
+rf_prop/viz), so both can be built at once. The layout is in docs/INTERFACES.md section 7,
 "Signal volume and section files"; validate_volume and validate_section enforce it, and
 synthetic_volume and synthetic_section make files with made-up values for building and testing a
 viewer before real ones exist.

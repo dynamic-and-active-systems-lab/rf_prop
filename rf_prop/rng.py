@@ -1,6 +1,6 @@
 """Seeded random streams. Owned by the coordinator; implemented.
 
-Every random draw in uavrt_sim comes from a named stream derived from the scenario's one seed.
+Every random draw comes from a named stream derived from the scenario's one seed.
 Each stream is independent of the others and of the order in which they are created, so adding
 or changing one component never reshuffles the draws in another.
 

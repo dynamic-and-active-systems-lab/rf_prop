@@ -1,6 +1,7 @@
-"""The prefetch, volume, section and export subcommands of `uavrt-sim` (dispatched by uavrt_sim/cli.py).
+"""The prefetch, volume, section and export subcommands of `rf-prop` (dispatched by rf_prop/cli.py).
 
-main(argv) takes the whole argument list, subcommand first, as uavrt_sim/cli.py passes it.
+main(argv) takes the whole argument list, subcommand first. A project with its own scenario
+format (uavrt_sim) calls main with its own scenario_loader and program name.
 Output files go to data_dir()/runs/<scenario name>/<UTC time>/ (docs/INTERFACES.md section 7),
 outside the repository. Messages for the person running the command go to standard output;
 progress goes to the log.
@@ -41,8 +42,8 @@ def run_folder(scenario_name: str) -> Path:
     return data_dir() / "runs" / scenario_name / stamp
 
 
-def _parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="uavrt-sim", description="Signal volumes, cross-sections and map exports.")
+def _parser(prog: str = "rf-prop") -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog=prog, description="Signal volumes, cross-sections and map exports.")
     p.add_argument("-v", "--verbose", action="store_true", help="log progress and model details")
     sub = p.add_subparsers(dest="command", required=True)
 
@@ -72,7 +73,7 @@ def _parser() -> argparse.ArgumentParser:
                         description="Evaluate the link model along a line starting at a tag, with the terrain "
                         "profile under it, and write a signal section file.")
     se.add_argument("scenario", help="scenario file")
-    se.add_argument("--tag", help="tag id (default: the scenario's first tag)")
+    se.add_argument("--transmitter", "--tag", dest="tag", help="transmitter id (default: the scenario's first)")
     se.add_argument("--to", type=_lat_lon, metavar="LAT,LON", help="end of the line, degrees")
     se.add_argument("--azimuth-deg", type=float, help="direction of the line, degrees clockwise from true north")
     se.add_argument("--length-m", type=float, help="length of the line, meters (with --azimuth-deg)")
@@ -92,19 +93,21 @@ def _parser() -> argparse.ArgumentParser:
     return p
 
 
-def main(argv: list[str] | None = None) -> int:
-    args = _parser().parse_args(list(sys.argv[1:] if argv is None else argv))
+def main(argv: list[str] | None = None, *, prog: str = "rf-prop", scenario_loader=None) -> int:
+    """Run one subcommand. scenario_loader reads scenario files (default rf_prop's load_scenario)."""
+    args = _parser(prog).parse_args(list(sys.argv[1:] if argv is None else argv))
+    load = scenario_loader or load_scenario
     # Progress from this package always; model details only with --verbose.
     logging.basicConfig(level=logging.INFO if args.verbose else logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
     logging.getLogger("rf_prop.maps").setLevel(logging.INFO)
 
     if args.command == "prefetch":
-        result = prefetch_mod.prefetch(args.file)
+        result = prefetch_mod.prefetch(args.file, scenario_loader=load)
         print("\n".join(result.lines()))
         return 0
 
     if args.command == "volume":
-        sc = load_scenario(args.scenario)
+        sc = load(args.scenario)
         t0 = time.perf_counter()
         ds = volume_mod.compute_volume(sc, spacing_m=args.spacing_m, heights_agl_m=args.heights_m, extent_m=args.extent_m,
                                        components=args.components, workers=args.workers)
@@ -118,10 +121,10 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "section":
-        sc = load_scenario(args.scenario)
-        tag = args.tag or sc.tags[0].id
+        sc = load(args.scenario)
+        tag = args.tag or sc.transmitters[0].id
         if (args.to is None) == (args.azimuth_deg is None and args.length_m is None):
-            print("uavrt-sim section: give either --to LAT,LON or both --azimuth-deg and --length-m", file=sys.stderr)
+            print(f"{prog} section: give either --to LAT,LON or both --azimuth-deg and --length-m", file=sys.stderr)
             return 2
         ds = volume_mod.compute_section(sc, tag, to_lat_lon=args.to, azimuth_deg=args.azimuth_deg, length_m=args.length_m,
                                         spacing_m=args.spacing_m, heights_agl_m=args.heights_m, components=args.components)

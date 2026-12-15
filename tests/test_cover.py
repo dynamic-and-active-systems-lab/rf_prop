@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 from rf_prop import cover
-from rf_prop.scenario import TagCoverSpec
+from rf_prop.scenario import CoverSpec
 
 F_HZ = 173.705e6
 
@@ -19,14 +19,14 @@ def test_default_max_attenuation_is_p833_equation_2():
 
 
 def test_equation_1_by_hand():
-    c = TagCoverSpec(canopy_height_m=10.0, specific_attenuation_db_per_m=0.1, max_attenuation_db=8.0)
+    c = CoverSpec(canopy_height_m=10.0, specific_attenuation_db_per_m=0.1, max_attenuation_db=8.0)
     d = 10.0 / math.sin(math.radians(30.0))  # leaves through the top
     assert cover.cover_loss_db(c, F_HZ, 0.0, 30.0) == pytest.approx(8.0 * (1 - math.exp(-d * 0.1 / 8.0)), rel=1e-12)
 
 
 def test_side_limit_and_saturation():
-    bush = TagCoverSpec(canopy_height_m=2.0, extent_m=1.5)
-    forest = TagCoverSpec(canopy_height_m=20.0)
+    bush = CoverSpec(canopy_height_m=2.0, extent_m=1.5)
+    forest = CoverSpec(canopy_height_m=20.0)
     # At 5 degrees the path through a 2 m bush leaves by the side, after 1.5 / cos 5.
     assert cover.path_in_cover_m(bush, 0.0, 5.0) == pytest.approx(1.5 / math.cos(math.radians(5.0)))
     # Level or below, with no side limit, the path never leaves: the loss is A_m.
@@ -35,7 +35,7 @@ def test_side_limit_and_saturation():
 
 
 def test_monotonic_in_angle_and_zero_without_cover():
-    c = TagCoverSpec(canopy_height_m=15.0)
+    c = CoverSpec(canopy_height_m=15.0)
     e = np.array([1.0, 5.0, 20.0, 45.0, 90.0])
     loss = cover.cover_loss_db(c, F_HZ, 0.05, e)
     assert np.all(np.diff(loss) < 0)

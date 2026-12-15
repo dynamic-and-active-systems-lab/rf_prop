@@ -88,7 +88,7 @@ log = logging.getLogger(__name__)
 GLO30_BASE_URL = "https://copernicus-dem-30m.s3.amazonaws.com"
 GLO30_TILE_LIST = "copernicus_glo30_tileList.txt"  # cached copy of the bucket's tileList.txt
 _DOWNLOAD_TIMEOUT_S = 120.0
-_USER_AGENT = "uavrt_sim terrain module"
+_USER_AGENT = "rf_prop terrain module"
 
 # How far beyond the site's bounds each source is read and downloaded, meters.
 _MARGIN_M = 1000.0

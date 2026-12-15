@@ -69,7 +69,7 @@ def write_site(root: Path) -> Path:
         "name: synthetic-test\n"
         "seed: 1\n"
         "site: sites/synthetic/site.yaml\n"
-        "tags:\n"
+        "transmitters:\n"
         f"  - {{id: t-off, lat_deg: {off_lat!r}, lon_deg: {off_lon!r}, height_agl_m: 0.05, frequency_hz: 150.0e6,"
         " eirp_dbm: -20, polarization: vertical}\n"
         f"  - {{id: t-ref, lat_deg: {LAT0}, lon_deg: {LON0}, height_agl_m: 0.05, frequency_hz: 150.5e6,"
@@ -78,7 +78,7 @@ def write_site(root: Path) -> Path:
         "  type: hf_plus\n"
         "  noise_floor_dbm_per_hz: -160\n"
         "  cable_loss_db: 1.0\n"
-        "  antenna: {pattern: half_wave_dipole, mount: hanging, height_below_drone_m: 4.6}\n"
+        "  antenna: {pattern: half_wave_dipole, mount: hanging, height_below_platform_m: 4.6}\n"
     )
     return sc
 
@@ -107,7 +107,7 @@ def small_volume(sc, lk, **kw):
 
 def direct(lk, sc, tag, lat, lon, h):
     ground = float(lk.dem.elevation_amsl_m(lat, lon))
-    drone = GeoPoint(float(lat), float(lon), ground + h + sc.receiver.antenna.height_below_drone_m)
+    drone = GeoPoint(float(lat), float(lon), ground + h + sc.receiver.antenna.height_below_platform_m)
     return lk.received_power(tag, drone, LEVEL)
 
 
@@ -135,7 +135,7 @@ def test_volume_points_equal_direct_link_calls(sc, lk):
     p = ds["received_power_dbm"].values
     E, N = np.meshgrid(ds["east_m"].values, ds["north_m"].values)
     t = 0
-    tag = sc.tags[t]
+    tag = sc.transmitters[t]
     d = np.hypot(E - ds["tag_east_m"].values[t], N - ds["tag_north_m"].values[t])
     finite = np.isfinite(p[t, 1])
     # A near point, one in the blend band and a far one.
@@ -217,12 +217,12 @@ def test_section_follows_contract_and_matches_link(sc, lk, tmp_path):
     assert along[0] == 0.0 and along[-1] == pytest.approx(700.0, abs=1e-6)
     assert np.max(np.diff(along)) <= 5.0 + 1e-9
     assert s.attrs["tag_id"] == "t-off"
-    assert (s.attrs["start_lat_deg"], s.attrs["start_lon_deg"]) == (sc.tags[0].position.lat_deg, sc.tags[0].position.lon_deg)
+    assert (s.attrs["start_lat_deg"], s.attrs["start_lon_deg"]) == (sc.transmitters[0].position.lat_deg, sc.transmitters[0].position.lon_deg)
     # Straight above the tag: the dipole's null.
     assert np.all(np.isneginf(s["received_power_dbm"].values[:, 0]))
     for n in (10, 70, 130):  # 50 m, 350 m and 650 m out
         for k, h in enumerate(HEIGHTS):
-            r = direct(lk, sc, sc.tags[0], s["lat_deg"].values[n], s["lon_deg"].values[n], h)
+            r = direct(lk, sc, sc.transmitters[0], s["lat_deg"].values[n], s["lon_deg"].values[n], h)
             assert s["received_power_dbm"].values[k, n] == r.received_power_dbm
     # The terrain profile under the line comes from the elevation data, with the site's clutter.
     assert s["ground_amsl_m"].values[70] == float(lk.dem.elevation_amsl_m(s["lat_deg"].values[70], s["lon_deg"].values[70]))
@@ -260,7 +260,7 @@ def test_geotiff_puts_tag_cell_at_tag_position(sc, lk, tmp_path):
     paths = export.export(path, tmp_path / "out")
     tifs = [p for p in paths if p.suffix == ".tif"]
     assert len(tifs) == 2 * len(HEIGHTS)
-    for t, tag in enumerate(sc.tags):
+    for t, tag in enumerate(sc.transmitters):
         e, n, _ = geometry.geodetic_to_enu(tag.position.lat_deg, tag.position.lon_deg, 0.0, GeoPoint(LAT0, LON0, 0.0))
         j = int(np.argmin(np.abs(ds["east_m"].values - e)))
         i = int(np.argmin(np.abs(ds["north_m"].values - n)))
@@ -333,7 +333,7 @@ def test_help_runs(command, capsys):
     with pytest.raises(SystemExit) as e:
         top_cli.main([command, "--help"])
     assert e.value.code == 0
-    assert "usage: uavrt-sim" in capsys.readouterr().out
+    assert "usage: rf-prop" in capsys.readouterr().out
 
 
 def test_cli_volume_section_export(scenario_path, tmp_path, capsys):

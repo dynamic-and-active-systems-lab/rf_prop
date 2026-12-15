@@ -22,7 +22,7 @@ from rf_prop.scenario import (  # noqa: E402
     ReceiverSpec,
     ScenarioSpec,
     SiteSpec,
-    TagSpec,
+    TransmitterSpec,
 )
 from rf_prop.types import Attitude, ClutterSpec, GeoPoint  # noqa: E402
 
@@ -55,11 +55,11 @@ def flat_site(tmp_path: Path, height_m=100.0, surface="bare_earth", clutter=None
 
 
 def scenario(site, tag_height_m=0.05, pol="vertical", blend=(250.0, 500.0), path_clutter=False,
-             cover=None) -> tuple[ScenarioSpec, TagSpec]:
-    tag = TagSpec(id="t", position=GeoPoint(LAT0, LON0), height_agl_m=tag_height_m,
+             cover=None) -> tuple[ScenarioSpec, TransmitterSpec]:
+    tag = TransmitterSpec(id="t", position=GeoPoint(LAT0, LON0), height_agl_m=tag_height_m,
                   frequency_hz=F_HZ, eirp_dbm=-20.0, polarization=pol, cover=cover)
     rx = ReceiverSpec("hf_plus", -160.0, 1.0, AntennaSpec("isotropic", "hanging", 0.0))
-    sc = ScenarioSpec(name="t", path=Path("t.yaml"), seed=1, site=site, tags=(tag,), receiver=rx,
+    sc = ScenarioSpec(name="t", path=Path("t.yaml"), seed=1, site=site, transmitters=(tag,), receiver=rx,
                       propagation=PropagationSpec(blend_start_m=blend[0], blend_end_m=blend[1],
                                                   path_clutter=path_clutter))
     return sc, tag
@@ -92,7 +92,7 @@ def test_far_range_is_p1812_with_height_correction(tmp_path):
     assert r.far_height_correction_db == pytest.approx(tr(0.05) - tr(1.0), abs=1e-9)
     assert r.far_loss_db == pytest.approx(r.far_basic_loss_db + r.far_height_correction_db, abs=1e-9)
     assert r.blended_loss_db == r.far_loss_db
-    assert r.notes["far"]["tag_height_evaluated_m"] == 1.0
+    assert r.notes["far"]["tx_height_evaluated_m"] == 1.0
 
 
 def test_tag_above_one_meter_has_no_correction(tmp_path):
@@ -144,20 +144,20 @@ def test_site_clutter_stays_off_the_path_by_default(tmp_path, monkeypatch):
 
 def test_tag_cover_loss_is_subtracted_and_grows_at_low_angles(tmp_path):
     from rf_prop import cover
-    from rf_prop.scenario import TagCoverSpec
+    from rf_prop.scenario import CoverSpec
 
     site = flat_site(tmp_path)
     bare_sc, bare_tag = scenario(site)
-    canopy = TagCoverSpec(canopy_height_m=15.0)
+    canopy = CoverSpec(canopy_height_m=15.0)
     sc, tag = scenario(site, cover=canopy)
     out = {}
     for d in (20.0, 300.0):
         r0 = link.Link(bare_sc).received_power(bare_tag, drone_at(d, 60.0), LEVEL)
         r1 = link.Link(sc).received_power(tag, drone_at(d, 60.0), LEVEL)
-        expect = cover.cover_loss_db(canopy, F_HZ, 0.05, -r1.elevation_at_drone_deg)
-        assert r1.tag_cover_loss_db == pytest.approx(expect, abs=1e-9)
+        expect = cover.cover_loss_db(canopy, F_HZ, 0.05, -r1.elevation_at_rx_deg)
+        assert r1.tx_cover_loss_db == pytest.approx(expect, abs=1e-9)
         assert r0.received_power_dbm - r1.received_power_dbm == pytest.approx(expect, abs=1e-9)
-        assert r0.tag_cover_loss_db == 0.0
+        assert r0.tx_cover_loss_db == 0.0
         out[d] = expect
     assert out[300.0] > out[20.0] > 0.0
 
@@ -168,7 +168,7 @@ def test_drone_straight_overhead(tmp_path, monkeypatch):
     r = link.Link(sc).received_power(tag, drone_at(0.0, 40.0), LEVEL)
     assert r.ground_distance_m == pytest.approx(0.0, abs=1e-6)
     assert math.isfinite(r.received_power_dbm)
-    assert r.elevation_at_drone_deg == pytest.approx(-90.0, abs=1e-3)
+    assert r.elevation_at_rx_deg == pytest.approx(-90.0, abs=1e-3)
 
 
 def test_horizontal_tag_is_weaker_near_the_ground(tmp_path):
