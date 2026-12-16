@@ -100,7 +100,7 @@ snr_db (in 1 Hz)   = received_power_dbm - noise_floor_dbm_per_hz
 ```
 
 `tx_cover_loss_db` is the loss in the vegetation over the transmitter along the direct path (section 6,
-rule 9); 0 for a transmitter in the open. Shadowing and fading (a later phase) are added to
+rule 9); 0 for a transmitter in the open. Shadowing and fading (section 13) are added to
 `link_loss_db` after the blend.
 
 ## 4. Arrays, errors and logging
@@ -130,6 +130,7 @@ hold. Every module came from uavrt_sim's `models/`, `maps/`, `io/` and `viz/`.
 | `terrain_model.py` | uavrt_sim tasks w1-3, w1-3b | done |
 | `antenna.py` | uavrt_sim task w1-4 | done |
 | `cover.py` | coordinator | done |
+| `fading.py`, `Link.faded_power` | task rp1-1 | contract written (section 13); not built |
 | `maps/`, `io/signal_files.py` | uavrt_sim task w2-1; the file layout is the coordinator's | done |
 | `viz/` | uavrt_sim task w2-3 | done; needs `rf_prop[viz]` |
 | `cli.py` | coordinator | done: `rf-prop prefetch/volume/section/export/view/figures` |
@@ -293,7 +294,7 @@ A transmitter may have a `cover` (section 6, rule 9), for example
 `cover: {canopy_height_m: 15, extent_m: 30}`; `propagation.path_clutter` (true or false, default
 false) puts the site's clutter on the terrain model's path (rule 3).
 
-The `fading` section is carried through unread for now; the fading phase defines its keys here first.
+The `fading` section is read by `fading.py` (section 13, which defines its keys).
 
 ### Antenna pattern CSV
 
@@ -349,9 +350,8 @@ with made-up values for building a viewer before real ones exist.
 
 ## 8. Random numbers
 
-Every random draw comes from `rng.stream(seed, name)` with the scenario's seed. rf_prop draws no
-random numbers yet; the fading phase will use these names, which projects built on rf_prop must
-not use for anything else:
+Every random draw comes from `rng.stream(seed, name)` with the scenario's seed. `fading.py` (section 13) draws from `shadowing` and `fast_fading`; `noise` is reserved for a
+project's receiver noise. Projects built on rf_prop must not use these names for anything else:
 
 | Name | Used for |
 |---|---|
@@ -419,4 +419,117 @@ major version, and a coordinated change in uavrt_sim. Results that change for th
 are noted in the release notes even when no name changes, because uavrt_sim's validation report
 is checked against them.
 
+## 13. Fading and shadowing
 
+Decided 2026-12-16 by Michael and the coordinator. The validation report found that the model's
+median is right to within a few dB but single pulses scatter by 5.4 to 7.3 dB (as a normal
+distribution would, by the median absolute deviation) with a heavy low tail: 10 to 18% of pulses
+are more than 10 dB off, mostly weaker. That scatter has a fast part and a slow part, and this
+section defines both. The module, `fading.py`, is task rp1-1's; its signatures below become part of
+`tests/test_contract.py` when it is merged.
+
+**What it adds.** Two random losses, each a function of the platform's position alone, never of
+time. A platform that hovers sees a constant value; one that returns to a spot sees the same value
+again, as in the field. Nothing is drawn per pulse.
+
+- **Fast fading** is the variation over about a wavelength (2 m at 150 MHz) caused by the
+  signal arriving along several paths. The model is Rician: a steady direct part plus scattered
+  parts, with the K-factor `k_factor_db` giving the direct part's power over the scattered part's.
+  K = -infinity (`-.inf` in YAML) is Rayleigh fading, with no direct part.
+- **Shadowing** is the slow variation over tens of meters, from terrain and vegetation the median
+  model leaves out. It is a Gaussian random field in dB with standard deviation
+  `shadowing_sigma_db` and the exponential correlation `exp(-d / shadowing_corr_distance_m)` between
+  two positions `d` apart horizontally (Gudmundson 1991).
+
+**Signs and the median.** Both are losses in dB, positive meaning weaker (section 1), added to the
+link loss after the blend (section 3). Each is shifted so that its median over positions is 0 dB.
+Shadowing already is (zero mean, symmetric). For fast fading the loss is
+`-10 log10(G) + 10 log10(G_median)`, with `G` the Rician power gain and `G_median` the median of `G`
+for that K. So the median received power of sections 3 and 6 keeps its meaning, the offset fitted
+per transmitter against it stays valid, and maps and signal volumes are unchanged.
+
+**Fast fading construction.** The complex gain is
+`h(x) = sqrt(K/(K+1)) + sqrt(1/(K+1)) s(x)`, `K = 10^(k_factor_db/10)`, with `G = |h|^2`. The
+scattered part `s(x) = (1/sqrt(N)) sum_n exp(j (k_n . x + phi_n))` is a sum of `N` plane waves
+(Clarke 1968; Jakes 1974, chapter 1) whose wave vectors have length `2 pi / wavelength` and
+directions uniform on the sphere (scattering from all sides, because the platform changes height
+as well as ground position). `x` is the platform's position in meters east, north and up from the
+site reference point; `phi_n` is uniform on [0, 2 pi); `N` defaults to 64. For large `N`, `s` is a
+unit-power complex Gaussian field and `G` follows the Rician distribution (Rice 1948). Two
+positions `d` apart are correlated as `sin(2 pi d / wavelength) / (2 pi d / wavelength)`, so they are
+unrelated beyond half a wavelength.
+
+**Shadowing construction.** `x` is now east and north only, `N` defaults to 200, and the field is
+`sigma sqrt(2/N) sum_n cos(k_n . x + phi_n)`, with `phi_n` uniform and each `k_n` a horizontal
+wave vector with uniform direction and a length drawn from the exponential correlation's spectrum
+(its two-dimensional Fourier transform, proportional to `(1 + k^2 d_c^2)^(-3/2)`, `d_c` the
+correlation distance): `|k_n| = sqrt((1 - u)^(-2) - 1) / d_c`, `u` uniform on [0, 1). The coordinator
+checked that formula on 2,000,000 draws: the average of `J0(|k| d)` matches `exp(-d / d_c)` to
+within 0.003 at `d_c = 20` m and `d` from 2 to 80 m, and a 200-wave sum over 4,000 seeds
+matches it to within 0.017 at 5, 20 and 40 m.
+
+**Scenario keys.** The `fading` section (section 7) is now read:
+
+```yaml
+fading:
+  enabled: true                   # default false; no section means no fading
+  k_factor_db: 6                  # -.inf is Rayleigh
+  shadowing_sigma_db: 5
+  shadowing_corr_distance_m: 20
+  fast_fading_waves: 64           # optional (N above)
+  shadowing_waves: 200            # optional
+```
+
+With `enabled: true` the three physical values are required and have no defaults: any default would
+be a guess, and the values come from fitting (uavrt_sim fits them to its validation residuals;
+projects sweep them). Unknown keys are rejected, as elsewhere. One setting serves every transmitter
+of a scenario, but each transmitter gets its own independent field.
+
+**Random streams.** Fast fading draws from stream `fast_fading` and shadowing from `shadowing`
+(section 8), at scenario build time, in the scenario's transmitter order, with a fixed number of
+draws per transmitter (`N` directions and `N` phases for fast fading; `N` lengths, directions and
+phases for shadowing). So adding a transmitter at the end of the list changes nobody else's field,
+and the same seed gives the same fields on any machine. After construction the fields are plain
+functions of position.
+
+**Interface** (task rp1-1):
+
+```python
+fading.FadingField(scenario: ScenarioSpec)
+    .enabled -> bool
+    .shadowing_db(transmitter_id: str, lat_deg, lon_deg) -> np.ndarray
+    .fast_fading_db(transmitter_id: str, lat_deg, lon_deg, amsl_m) -> np.ndarray
+link.Link.faded_power(transmitter, platform, attitude) -> LinkResult
+```
+
+Arguments broadcast as in section 4. `faded_power` calls `received_power` and fills two new
+`LinkResult` fields, `shadowing_db` and `fading_db` (both 0.0 when fading is not enabled).
+`received_power_dbm` stays the median, so the maps and signal volumes need no change; the
+property `LinkResult.faded_power_dbm` is `received_power_dbm - shadowing_db - fading_db`. The
+position used is the platform's reported position, not the antenna's. A median of `-inf` dBm
+(section 6, rule 8) stays `-inf`. `Link.received_power`'s signature does not change.
+
+**What the task must check** (and say in its report what it did not):
+
+1. The fast-fading power over many positions follows the Rician distribution for several K (a
+   Kolmogorov-Smirnov test against the noncentral chi-square), including K = -infinity, and its
+   median loss is 0 dB.
+2. Its correlation with distance follows `sin(x)/x` above, and shadowing's follows the exponential,
+   both within the tolerances stated in the report, over many seeds.
+3. Shadowing's standard deviation matches `shadowing_sigma_db`, and its median is 0 dB.
+4. The same seed gives identical fields; a different seed differs; adding a transmitter at the end
+   leaves the others unchanged.
+5. With fading not enabled, every existing result is bit-for-bit what it was.
+
+**Not in this section.** The tag's own direction-dependent loss (about 10 dB for tag B, section 9
+gap 5); any dependence of shadowing on platform height, range or line of sight (shadowing is the
+same at every height over a spot, which is a simplification); the swing of a hanging antenna;
+change over time (moving foliage, an animal moving); correlation between different transmitters'
+shadowing. If the fit in uavrt_sim finds that no Rician K and shadowing reproduce the heavy low tail,
+it says so and proposes a change here; it does not add terms of its own.
+
+**References.** R. H. Clarke, "A statistical theory of mobile-radio reception," Bell System
+Technical Journal 47(6), 1968. W. C. Jakes (ed.), Microwave Mobile Communications, Wiley, 1974.
+S. O. Rice, "Statistical properties of a sine wave plus random noise," Bell System Technical
+Journal 27(1), 1948. M. Gudmundson, "Correlation model for shadow fading in mobile radio systems,"
+Electronics Letters 27(23), 1991.
