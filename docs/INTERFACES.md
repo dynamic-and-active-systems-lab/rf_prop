@@ -457,8 +457,8 @@ directions uniform on the sphere (scattering from all sides, because the platfor
 as well as ground position). `x` is the platform's position in meters east, north and up from the
 site reference point; `phi_n` is uniform on [0, 2 pi); `N` defaults to 64. For large `N`, `s` is a
 unit-power complex Gaussian field and `G` follows the Rician distribution (Rice 1948). Two
-positions `d` apart are correlated as `sin(2 pi d / wavelength) / (2 pi d / wavelength)`, so they are
-unrelated beyond half a wavelength.
+positions `d` apart are correlated as `sin(2 pi d / wavelength) / (2 pi d / wavelength)`: zero at half a
+wavelength and below 0.22 in size beyond it.
 
 **Shadowing construction.** `x` is now east and north only, `N` defaults to 200, and the field is
 `sigma sqrt(2/N) sum_n cos(k_n . x + phi_n)`, with `phi_n` uniform and each `k_n` a horizontal
@@ -539,8 +539,8 @@ Electronics Letters 27(23), 1991.
 
 Decided 2026-12-16 at the request of the localization project, which depends on rf_prop (pinned) to
 estimate where a transmitter is from the power received at known platform positions. It evaluates
-many candidate transmitter positions, so speed and a few edge cases matter to it. Status: contract
-written; code is task rp1-2's. Nothing here changes any existing result.
+many candidate transmitter positions, so speed and a few edge cases matter to it. Built by task rp1-2
+and merged 2026-12-16 (release 0.2.0). Nothing here changes any existing result.
 
 **Batched call.** Many transmitter positions against many platform positions in one call:
 
@@ -601,7 +601,7 @@ this (rp1-1's report, item 4); the function gives the model's, not a realization
 symmetric and positive semidefinite.
 
 **Small changes.** `k_factor_db: .inf` is allowed and means no scattered part, so fast fading is
-exactly 0 dB (section 13 did not define it, and rp1-1's code rejects it); with it, shadowing can be used alone. `rf_prop.__version__`
+exactly 0 dB (section 13 did not define it); with it, shadowing can be used alone. `rf_prop.__version__`
 reports the installed package's version.
 
 **Releases.** The tag for a release goes on a commit whose `pyproject.toml` version matches it;

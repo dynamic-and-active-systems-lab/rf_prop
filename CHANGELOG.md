@@ -4,7 +4,7 @@ What changed in each release, and whether any result changed for the same inputs
 validation against field data is checked against this code's output, so a changed result is always
 listed. Dates are when the change reached `main`.
 
-## Unreleased
+## 0.2.0 (2026-12-16)
 
 - **Fading and shadowing** (2026-12-16, contract section 13): `rf_prop.fading.FadingField`,
   `Link.faded_power`, and the `LinkResult` fields `shadowing_db`, `fading_db` and the property
