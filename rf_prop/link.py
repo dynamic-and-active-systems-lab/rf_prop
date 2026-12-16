@@ -26,7 +26,8 @@ The rules followed here are in docs/INTERFACES.md section 6. In short:
 For many evaluations at one site (a map), build one Link and call Link.received_power, so the
 elevation data is opened once. The module-level received_power does that for a single call.
 For many transmitter positions against many platform positions, Link.received_power_batch gives
-the same numbers in one call (docs/INTERFACES.md section 14).
+the same numbers in one call (docs/INTERFACES.md section 14), and with workers=k splits the
+transmitter positions over k processes that the Link keeps between calls (Link.close ends them).
 """
 
 from __future__ import annotations
@@ -36,8 +37,11 @@ import inspect
 import io
 import logging
 import math
+import multiprocessing
+import weakref
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from concurrent.futures import ProcessPoolExecutor
+from dataclasses import dataclass, field, fields
 
 import numpy as np
 from pyproj import Geod
@@ -154,7 +158,11 @@ class Link:
     def __init__(self, scenario: ScenarioSpec, dem: terrain.Dem | None = None):
         self.scenario = scenario
         site = scenario.site
+        self._dem_given = dem  # handed to worker processes, which otherwise open the scenario's own data
         self.dem = dem if dem is not None else terrain.Dem.from_site(site, elevation_order(scenario))
+        self._pool: ProcessPoolExecutor | None = None
+        self._pool_workers = 0
+        self._pool_finalizer = None
         self._surface_sources = {s.name for s in site.elevation_sources if s.surface == "surface"}
         rx = scenario.receiver.antenna
         self._pattern = _pattern(rx.pattern)
@@ -336,6 +344,7 @@ class Link:
         *,
         null_floor_dbm: float | None = None,
         outside: str = "raise",
+        workers: int | None = None,
     ) -> BatchResult:
         """received_power for N transmitter positions against M platform positions, in one call.
 
@@ -350,6 +359,13 @@ class Link:
         outside: "raise" raises terrain.OutsideTerrainError if any transmitter position or any
         point of a pair's terrain profile is not covered by the elevation data; "mask" returns
         NaN in every float field of those pairs and valid False.
+        workers: None or 1 computes in this process. k > 1 splits the transmitter positions into
+        chunks over k worker processes, each with its own Link for this scenario. The pool starts on
+        the first such call (each worker opens the elevation data, which takes about as long as
+        building a Link) and is kept and reused while workers stays the same; Link.close() ends it.
+        The numbers are the same as with workers=None, bit for bit, and so are the errors. The
+        workers are started with the "spawn" method, so a script that uses them must call this
+        under `if __name__ == "__main__":`.
 
         Returns a BatchResult whose element (i, j) is what received_power returns for
         transmitter position i and platform position j (docs/INTERFACES.md section 14). The
@@ -383,6 +399,35 @@ class Link:
                 raise ValueError(f"{name} must be between -90 and 90 degrees")
         n_tx, n_pf = tx_lat.size, p_lat.size
         attitudes, group = _attitude_groups(attitude, n_pf)
+        workers = _check_workers(workers)
+        if workers > 1 and n_tx > 1:
+            return self._batch_in_pool(workers, tx, tx_lat, tx_lon, p_lat, p_lon, p_amsl, attitudes, group,
+                                       null_floor_dbm, outside)
+        result, _ = self._batch(tx, tx_lat, tx_lon, p_lat, p_lon, p_amsl, attitudes, group, null_floor_dbm, outside)
+        return result
+
+    def close(self) -> None:
+        """End the worker processes of received_power_batch, if any. The Link stays usable."""
+        if self._pool_finalizer is not None:
+            self._pool_finalizer()  # shuts the pool down once; later calls do nothing
+        self._pool, self._pool_workers, self._pool_finalizer = None, 0, None
+
+    def __enter__(self) -> "Link":
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self.close()
+
+    # --- batch internals ------------------------------------------------------------------------
+
+    def _batch(self, tx, tx_lat, tx_lon, p_lat, p_lon, p_amsl, attitudes, group, null_floor_dbm, outside, defer=False):
+        """received_power_batch's work on checked inputs. Returns (BatchResult, uncovered).
+
+        uncovered is None, or (points, pairs, (lat, lon) of the first) for profile points not covered
+        by the elevation data. With outside="raise" those raise OutsideTerrainError, unless defer is
+        True (a worker's chunk), in which case they are returned for the caller to add up and raise.
+        """
+        n_tx, n_pf = tx_lat.size, p_lat.size
 
         sc = self.scenario
         prop = sc.propagation
@@ -455,13 +500,11 @@ class Link:
                     pairs_uncovered += n_pairs
                     if first_uncovered is None:
                         first_uncovered = first
-        if first_uncovered is not None and outside == "raise":
-            raise terrain.OutsideTerrainError(
-                f"{uncovered_points} point(s) on the terrain profiles of {pairs_uncovered} transmitter-platform pair(s) "
-                f"are not covered by elevation source(s) {self.dem.source_names} (first: lat {first_uncovered[0]:.6f}, "
-                f"lon {first_uncovered[1]:.6f}). Each source covers only the site's bounds plus about 1 km, and only "
-                "where it has data."
-            )
+        uncovered = None if first_uncovered is None else (uncovered_points, pairs_uncovered, first_uncovered)
+        if uncovered is not None and outside == "raise":
+            if defer:
+                return None, uncovered
+            raise self._profiles_uncovered_error(*uncovered)
 
         # The near model for pairs without a profile (closer than 1 m: level plane).
         rest = valid & ~needs_profile
@@ -514,9 +557,56 @@ class Link:
         if null_floor_dbm is not None:
             at_floor = valid & (out["received_power_dbm"] < null_floor_dbm)
             out["received_power_dbm"][at_floor] = null_floor_dbm
-        return BatchResult(**out, far_in_validity_range=far_valid, valid=valid, at_floor=at_floor)
+        return BatchResult(**out, far_in_validity_range=far_valid, valid=valid, at_floor=at_floor), uncovered
 
-    # --- batch internals ------------------------------------------------------------------------
+    def _profiles_uncovered_error(self, points, pairs, first) -> terrain.OutsideTerrainError:
+        return terrain.OutsideTerrainError(
+            f"{points} point(s) on the terrain profiles of {pairs} transmitter-platform pair(s) "
+            f"are not covered by elevation source(s) {self.dem.source_names} (first: lat {first[0]:.6f}, "
+            f"lon {first[1]:.6f}). Each source covers only the site's bounds plus about 1 km, and only "
+            "where it has data."
+        )
+
+    def _batch_in_pool(self, workers, tx, tx_lat, tx_lon, p_lat, p_lon, p_amsl, attitudes, group, null_floor_dbm,
+                       outside):
+        """_batch over chunks of the transmitter positions in worker processes, put back together.
+
+        Every element is computed by the same code as in one process, so the numbers are the same.
+        Errors are made the same way too: an uncovered transmitter position is found here, before
+        any work is sent, and uncovered profile points are counted in every chunk, added up, and
+        reported with the first one in transmitter order, as one process does.
+        """
+        if outside == "raise":
+            _, which, _ = self.dem._lookup(tx_lat, tx_lon)
+            if (which < 0).any():
+                self.dem._raise_uncovered(tx_lat, tx_lon, which)
+        pool = self._worker_pool(workers)
+        chunks = np.array_split(np.arange(tx_lat.size), min(tx_lat.size, 4 * workers))  # several per worker, to balance
+        futures = [
+            pool.submit(_worker_batch, tx, tx_lat[c], tx_lon[c], p_lat, p_lon, p_amsl, attitudes, group, null_floor_dbm,
+                        outside)
+            for c in chunks
+        ]
+        parts = [f.result() for f in futures]  # in chunk order; a worker's exception is raised here
+        found = [u for _, u in parts if u is not None]
+        if found and outside == "raise":
+            raise self._profiles_uncovered_error(sum(u[0] for u in found), sum(u[1] for u in found), found[0][2])
+        return BatchResult(**{f.name: np.concatenate([getattr(r, f.name) for r, _ in parts], axis=0)
+                              for f in fields(BatchResult)})
+
+    def _worker_pool(self, workers: int) -> ProcessPoolExecutor:
+        """The Link's pool of worker processes, started on first use or when the count changes."""
+        if self._pool is not None and self._pool_workers == workers:
+            return self._pool
+        self.close()
+        pool = ProcessPoolExecutor(
+            workers, mp_context=multiprocessing.get_context("spawn"), initializer=_init_worker,
+            initargs=(self.scenario, self._dem_given),
+        )
+        self._pool, self._pool_workers = pool, workers
+        # Shut the pool down if the Link is garbage-collected without close(); refers to the pool, not the Link.
+        self._pool_finalizer = weakref.finalize(self, pool.shutdown, wait=False, cancel_futures=True)
+        return pool
 
     def _gain_by_group(self, attitudes, grp, az_deg, el_deg):
         """Gain toward the transmitter along the straight line, for every pair (as received_power)."""
@@ -759,6 +849,30 @@ def _rx_gain_dbi(pattern, mount: str, attitude: Attitude, east, north, up, axes_
         if axes_cache is not None:
             axes_cache[key] = axes
     return antenna.gain_toward(pattern, axes, east, north, up)
+
+
+# --- worker processes (received_power_batch with workers > 1) ----------------------------------
+
+_WORKER_LINK: Link | None = None  # the Link of this worker process, built once by _init_worker
+
+
+def _init_worker(scenario: ScenarioSpec, dem) -> None:
+    global _WORKER_LINK
+    _WORKER_LINK = Link(scenario, dem)
+
+
+def _worker_batch(*args):
+    """One chunk of received_power_batch in a worker process: (BatchResult or None, uncovered)."""
+    return _WORKER_LINK._batch(*args, defer=True)
+
+
+def _check_workers(workers) -> int:
+    """workers as an int >= 1 (None means 1), or ValueError."""
+    if workers is None:
+        return 1
+    if isinstance(workers, bool) or not isinstance(workers, (int, np.integer)) or workers < 1:
+        raise ValueError(f"workers must be None or a whole number >= 1, got {workers!r}")
+    return int(workers)
 
 
 def _vector(values, name: str) -> np.ndarray:

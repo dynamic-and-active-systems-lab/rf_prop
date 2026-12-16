@@ -328,10 +328,11 @@ def test_signature():
 
     params = inspect.signature(link.Link.received_power_batch).parameters
     assert list(params) == ["self", "transmitter", "tx_lat_deg", "tx_lon_deg", "platform_lat_deg", "platform_lon_deg",
-                            "platform_amsl_m", "attitude", "null_floor_dbm", "outside"]
+                            "platform_amsl_m", "attitude", "null_floor_dbm", "outside", "workers"]
     assert params["null_floor_dbm"].kind is inspect.Parameter.KEYWORD_ONLY and params["null_floor_dbm"].default is None
     assert params["outside"].kind is inspect.Parameter.KEYWORD_ONLY and params["outside"].default == "raise"
     assert params["attitude"].default is None
+    assert params["workers"].kind is inspect.Parameter.KEYWORD_ONLY and params["workers"].default is None
 
 
 def test_version():

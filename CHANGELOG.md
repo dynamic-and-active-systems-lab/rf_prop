@@ -4,6 +4,14 @@ What changed in each release, and whether any result changed for the same inputs
 validation against field data is checked against this code's output, so a changed result is always
 listed. Dates are when the change reached `main`.
 
+## 0.3.0 (2026-12-16)
+
+- **Worker processes for the batch** (contract section 14): `Link.received_power_batch(..., workers=k)`
+  splits the transmitter positions over k processes kept by the `Link`; `Link.close()` and
+  `with Link(...)` end them. Results changed for the same inputs: none with `workers=None` (the
+  default). With workers, masks and errors are identical and numbers agree to about 1e-13 (tests
+  in `tests/test_link_workers.py`).
+
 ## 0.2.0 (2026-12-16)
 
 - **Fading and shadowing** (2026-12-16, contract section 13): `rf_prop.fading.FadingField`,

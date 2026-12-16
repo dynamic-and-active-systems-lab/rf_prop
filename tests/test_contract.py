@@ -127,15 +127,16 @@ def test_batch_api():
 
     params = inspect.signature(link.Link.received_power_batch).parameters
     assert list(params) == ["self", "transmitter", "tx_lat_deg", "tx_lon_deg", "platform_lat_deg",
-                            "platform_lon_deg", "platform_amsl_m", "attitude", "null_floor_dbm", "outside"]
+                            "platform_lon_deg", "platform_amsl_m", "attitude", "null_floor_dbm", "outside", "workers"]
     assert params["attitude"].default is None
-    for name, default in (("null_floor_dbm", None), ("outside", "raise")):
+    for name, default in (("null_floor_dbm", None), ("outside", "raise"), ("workers", None)):
         assert params[name].kind is inspect.Parameter.KEYWORD_ONLY and params[name].default == default
     names = set(link.BatchResult.__dataclass_fields__)
     assert {"received_power_dbm", "near_loss_db", "far_loss_db", "blend_weight", "valid", "at_floor"} <= names
     assert list(inspect.signature(fading.FadingField.shadowing_covariance_db2).parameters) == ["self", "lat_deg", "lon_deg"]
     assert issubclass(terrain.OutsideTerrainError, ValueError)
     assert isinstance(rf_prop.__version__, str)
+    assert callable(link.Link.close) and hasattr(link.Link, "__enter__") and hasattr(link.Link, "__exit__")
 
 
 def test_cli_dispatches_known_commands():

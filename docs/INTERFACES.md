@@ -546,7 +546,9 @@ and merged 2026-12-16 (release 0.2.0). Nothing here changes any existing result.
 
 ```python
 Link.received_power_batch(transmitter, tx_lat_deg, tx_lon_deg, platform_lat_deg, platform_lon_deg,
-                          platform_amsl_m, attitude=None, *, null_floor_dbm=None, outside="raise") -> BatchResult
+                          platform_amsl_m, attitude=None, *, null_floor_dbm=None, outside="raise",
+                          workers=None) -> BatchResult
+Link.close() -> None        # ends the batch's worker processes; a Link is also a context manager
 ```
 
 - `transmitter` is a `TransmitterSpec` that supplies everything but position (height, frequency,
@@ -569,6 +571,20 @@ Link.received_power_batch(transmitter, tx_lat_deg, tx_lon_deg, platform_lat_deg,
   approximation: a faster far model that changes numbers (coarser profiles, a table interpolated in
   distance and height) is a decision for the coordinator and Michael, made from the task's timings.
 - Fading is not in the batch (the project uses `shadowing_covariance_db2` below instead).
+- **Worker processes** (added 2026-12-16 at Michael's request, after rp1-2's timings). `workers`
+  None or 1 computes in the calling process. With k > 1 the N transmitter positions are split into
+  chunks computed by k worker processes, each holding its own `Link` for the scenario (it opens the
+  elevation data again, or uses the `dem` the `Link` was given, which must then be picklable). The
+  pool starts on the first call with k > 1, about as slowly as building a `Link`, and stays with
+  the `Link`, reused while k is the same; `Link.close()` ends it, and `with Link(...) as lk:` closes
+  it on leaving. Workers are started by "spawn", the same on macOS, Linux and Windows, so a script
+  must make the call under `if __name__ == "__main__":`. The masks (`valid`, `at_floor`,
+  `far_in_validity_range`) and the errors, types and messages, are exactly those of
+  `workers=None`; the numbers agree within the 1e-6 above (tests find at most about 1e-13: the
+  geometry is computed on shorter arrays, which can move the last digit). Only transmitter
+  positions are split, so a call with one transmitter position runs in one process. Speed scales
+  with cores: rp1-2 measured 100 by 100 against one platform at 0.43 to 0.51 s on 8 workers where
+  one process took 2.3 s; the coordinator measured 2 workers halving a 2 km grid (5.6 to 2.8 s).
 
 **A floor at the dipole's null.** Section 6, rule 8 stands: `received_power` still returns `-inf`
 dBm straight under an ideal dipole. In the batch only, `null_floor_dbm` (default None, meaning no
