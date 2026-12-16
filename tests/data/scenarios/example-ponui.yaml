@@ -27,6 +27,8 @@ propagation:
   blend_end_m: 500
   location_pct: 50
   time_pct: 50
-fading:
-  k_factor_db: {min: 3, max: 12}
-  shadowing_sigma_db: {min: 4, max: 8}
+fading:                           # section 13; the values are placeholders, not fitted
+  enabled: false
+  k_factor_db: 6
+  shadowing_sigma_db: 5
+  shadowing_corr_distance_m: 20

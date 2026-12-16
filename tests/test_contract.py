@@ -12,7 +12,7 @@ import inspect
 
 import pytest
 
-from rf_prop import antenna, blend, geometry, link, rng, scenario, terrain, terrain_model, tworay
+from rf_prop import antenna, blend, fading, geometry, link, rng, scenario, terrain, terrain_model, tworay
 
 CONTRACT = {
     geometry: {
@@ -101,8 +101,20 @@ def test_spec_fields():
     lr = fields(link.LinkResult)
     for name in ("received_power_dbm", "ground_distance_m", "slant_range_m", "elevation_at_rx_deg", "azimuth_rx_to_tx_deg",
                  "tx_ground_amsl_m", "rx_height_above_tx_ground_m", "rx_gain_direct_dbi", "near_loss_db", "far_loss_db",
-                 "blend_weight", "blended_loss_db", "polarization_loss_db", "cable_loss_db", "tx_cover_loss_db"):
+                 "blend_weight", "blended_loss_db", "polarization_loss_db", "cable_loss_db", "tx_cover_loss_db",
+                 "shadowing_db", "fading_db"):
         assert name in lr, name
+
+
+def test_fading_api():
+    """Section 13: fading and shadowing."""
+    assert list(inspect.signature(fading.FadingField).parameters) == ["scenario"]
+    assert isinstance(inspect.getattr_static(fading.FadingField, "enabled"), property)
+    assert list(inspect.signature(fading.FadingField.shadowing_db).parameters) == ["self", "transmitter_id", "lat_deg", "lon_deg"]
+    assert list(inspect.signature(fading.FadingField.fast_fading_db).parameters) == [
+        "self", "transmitter_id", "lat_deg", "lon_deg", "amsl_m"]
+    assert list(inspect.signature(link.Link.faded_power).parameters) == ["self", "transmitter", "platform", "attitude"]
+    assert isinstance(inspect.getattr_static(link.LinkResult, "faded_power_dbm"), property)
 
 
 def test_cli_dispatches_known_commands():
