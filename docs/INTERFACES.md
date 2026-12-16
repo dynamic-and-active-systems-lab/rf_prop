@@ -130,7 +130,8 @@ hold. Every module came from uavrt_sim's `models/`, `maps/`, `io/` and `viz/`.
 | `terrain_model.py` | uavrt_sim tasks w1-3, w1-3b | done |
 | `antenna.py` | uavrt_sim task w1-4 | done |
 | `cover.py` | coordinator | done |
-| `fading.py`, `Link.faded_power` | task rp1-1 | contract written (section 13); not built |
+| `fading.py`, `Link.faded_power` | task rp1-1 | done (section 13) |
+| `Link.received_power_batch`, shadowing covariance, `OutsideTerrainError` | task rp1-2 | contract written (section 14); not built |
 | `maps/`, `io/signal_files.py` | uavrt_sim task w2-1; the file layout is the coordinator's | done |
 | `viz/` | uavrt_sim task w2-3 | done; needs `rf_prop[viz]` |
 | `cli.py` | coordinator | done: `rf-prop prefetch/volume/section/export/view/figures` |
@@ -533,3 +534,76 @@ Technical Journal 47(6), 1968. W. C. Jakes (ed.), Microwave Mobile Communication
 S. O. Rice, "Statistical properties of a sine wave plus random noise," Bell System Technical
 Journal 27(1), 1948. M. Gudmundson, "Correlation model for shadow fading in mobile radio systems,"
 Electronics Letters 27(23), 1991.
+
+## 14. Batched link, shadowing covariance and edge cases
+
+Decided 2026-12-16 at the request of the localization project, which depends on rf_prop (pinned) to
+estimate where a transmitter is from the power received at known platform positions. It evaluates
+many candidate transmitter positions, so speed and a few edge cases matter to it. Status: contract
+written; code is task rp1-2's. Nothing here changes any existing result.
+
+**Batched call.** Many transmitter positions against many platform positions in one call:
+
+```python
+Link.received_power_batch(transmitter, tx_lat_deg, tx_lon_deg, platform_lat_deg, platform_lon_deg,
+                          platform_amsl_m, attitude=None, *, null_floor_dbm=None, outside="raise") -> BatchResult
+```
+
+- `transmitter` is a `TransmitterSpec` that supplies everything but position (height, frequency,
+  EIRP, polarization, cover, id); its own position is ignored. `tx_lat_deg` and `tx_lon_deg` are
+  1-D arrays of length N (the candidate positions); `platform_lat_deg`, `platform_lon_deg` and
+  `platform_amsl_m` are 1-D arrays of length M. `attitude` is None (level, heading north, as the
+  maps assume), one `Attitude` for every platform position, or a sequence of M.
+- `BatchResult` has one float64 array of shape (N, M) for each numeric `LinkResult` field (same
+  names; `far_in_validity_range` as bool), plus `valid`, a bool array (N, M), and `at_floor`, a bool
+  array (N, M). Element (i, j) is what `received_power` returns for transmitter position i and
+  platform position j, to within 1e-6 dB (reordered arithmetic may differ in the last digits; it
+  must not differ otherwise). It does not return `notes`.
+- **Speed.** Elevation data is opened once; terrain at each transmitter and platform point is
+  sampled once and reused; the near model is evaluated for all pairs at once; the far model, which
+  needs a terrain profile for each pair, only where the blend weight is above 0. The localization
+  project's target is 100 by 100 transmitter positions against one platform position in well under
+  a second. The coordinator measured one `received_power` call at 0.6 ms near and about 2 ms far on
+  a small synthetic site, so a loop would take 6 to 20 s. Whether the target can be met depends on
+  how many pairs lie beyond the blend's start. The task measures and reports. It adds no
+  approximation: a faster far model that changes numbers (coarser profiles, a table interpolated in
+  distance and height) is a decision for the coordinator and Michael, made from the task's timings.
+- Fading is not in the batch (the project uses `shadowing_covariance_db2` below instead).
+
+**A floor at the dipole's null.** Section 6, rule 8 stands: `received_power` still returns `-inf`
+dBm straight under an ideal dipole. In the batch only, `null_floor_dbm` (default None, meaning no
+floor) replaces any `received_power_dbm` below it, including `-inf`, with the floor, and sets
+`at_floor` there. Components keep their true values. A real antenna fills the null in, so a finite
+floor is closer to what a receiver measures, but its level is the caller's choice.
+
+**Outside the terrain data.** A new exception, `terrain.OutsideTerrainError`, a subclass of
+`ValueError` (so existing handlers still catch it), is raised wherever a position is not covered by
+any chosen elevation source, with the count of such positions and the first one in its message.
+`received_power` raises it. In the batch, `outside="raise"` (default) raises it; `outside="mask"`
+returns NaN in every float field of the uncovered pairs and `valid` False there.
+
+**Shadowing covariance.** The covariance between the shadowing losses at any set of platform
+positions, for one transmitter, is the ensemble covariance of section 13's field (the average over
+seeds, which is what its construction targets):
+
+```python
+fading.shadowing_correlation(corr_distance_m, lat_deg, lon_deg) -> np.ndarray          # (P, P)
+fading.shadowing_covariance_db2(sigma_db, corr_distance_m, lat_deg, lon_deg) -> np.ndarray  # (P, P)
+FadingField.shadowing_covariance_db2(lat_deg, lon_deg) -> np.ndarray                   # from its settings
+```
+
+`lat_deg` and `lon_deg` are 1-D arrays of length P. Element (i, j) of the correlation is
+`exp(-d_ij / corr_distance_m)`, `d_ij` the horizontal geodesic distance in meters (section 2); the
+covariance is that times `sigma_db**2`, in dB squared. Positions at different heights over one spot
+have correlation 1 (shadowing ignores height). Different transmitters' shadowing is independent, so
+their cross-covariance is 0. One seed's single field has a sample covariance that scatters around
+this (rp1-1's report, item 4); the function gives the model's, not a realization's. The matrix is
+symmetric and positive semidefinite.
+
+**Small changes.** `k_factor_db: .inf` is allowed and means no scattered part, so fast fading is
+exactly 0 dB (section 13 did not define it, and rp1-1's code rejects it); with it, shadowing can be used alone. `rf_prop.__version__`
+reports the installed package's version.
+
+**Releases.** The tag for a release goes on a commit whose `pyproject.toml` version matches it;
+`CHANGELOG.md` lists, for every release, what changed and whether any result changed for the same
+inputs.
