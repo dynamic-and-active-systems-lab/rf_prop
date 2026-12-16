@@ -119,6 +119,14 @@ class ElevationDataError(RuntimeError):
     """Elevation data or a datum grid could not be obtained or read. The message says which."""
 
 
+class OutsideTerrainError(ValueError):
+    """A position is not covered by any chosen elevation source (docs/INTERFACES.md section 14).
+
+    A subclass of ValueError, so handlers written before it existed still catch it. The message
+    gives how many positions are not covered and the first of them.
+    """
+
+
 # --- small helpers -------------------------------------------------------------------------------
 
 
@@ -863,7 +871,7 @@ class Dem:
         bad = np.flatnonzero(which < 0)
         if bad.size:
             i = bad[0]
-            raise ValueError(
+            raise OutsideTerrainError(
                 f"lat_deg, lon_deg: {bad.size} point(s) are not covered by elevation source(s) {self.source_names} "
                 f"(first: lat {lat[i]:.6f}, lon {lon[i]:.6f}). Each source covers only the site's bounds plus about "
                 f"{_MARGIN_M:.0f} m, and only where it has data."
@@ -873,7 +881,7 @@ class Dem:
         """Ground height above mean sea level (EGM2008), meters, bilinear between grid posts,
         from the first source covering each point.
 
-        Raises ValueError for any point no chosen source covers.
+        Raises OutsideTerrainError (a ValueError) for any point no chosen source covers.
         """
         h, which, shape = self._lookup(lat_deg, lon_deg)
         lat, lon = (np.broadcast_to(np.asarray(a, dtype=np.float64), shape).ravel() for a in (lat_deg, lon_deg))
@@ -883,8 +891,8 @@ class Dem:
     def source_name(self, lat_deg: ArrayLike, lon_deg: ArrayLike) -> list[str]:
         """Which source each point's height comes from (its ElevationSource.name).
 
-        One name per point, in the order of the flattened, broadcast inputs. Raises ValueError for
-        any point no chosen source covers.
+        One name per point, in the order of the flattened, broadcast inputs. Raises
+        OutsideTerrainError (a ValueError) for any point no chosen source covers.
         """
         _, which, shape = self._lookup(lat_deg, lon_deg)
         lat, lon = (np.broadcast_to(np.asarray(a, dtype=np.float64), shape).ravel() for a in (lat_deg, lon_deg))
@@ -922,7 +930,8 @@ def terrain_profile(
     The points are evenly spaced: the path is cut into ceil(length / spacing_m) equal steps, so
     the actual step is the largest one not longer than spacing_m. Terrain models that take a
     profile (ITM in particular) expect even spacing. Raises ValueError if the tag and the point
-    under the drone coincide, since a profile needs two distinct points.
+    under the drone coincide, since a profile needs two distinct points, and OutsideTerrainError
+    (a ValueError) if any point of the profile is not covered by a chosen elevation source.
     """
     for name, v in (
         ("tag_lat_deg", tag_lat_deg),
