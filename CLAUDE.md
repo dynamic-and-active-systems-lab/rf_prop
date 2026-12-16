@@ -26,12 +26,12 @@ that Michael Shafer (the PI) talks to, owns the contract, the shared code (`type
 `scenario.py`, `blend.py`, `link.py`, `cover.py`, `cli.py`), the plan and the task briefs, and
 reviews every pull request. Michael merges.
 
-**Coordinator changes** (the contract, the plan, the briefs, shared code, this file) do not go
-through pull requests (decided 2026-12-15). The coordinator commits them on a `coord-<topic>`
-branch in its own worktree under `~/Developer/rf_prop_worktrees/`; Michael merges the branch into
-`main` on his Mac and pushes `main` himself. The coordinator's cloud session cannot push over his
-remotes, so it commits locally through the device shell and says when a branch is ready. Tasks
-still end with a draft pull request, as under "Finishing".
+**Coordinator changes** (the contract, the plan, the briefs, shared code, this file) are committed
+straight to `main` in Michael's checkout, with no pull request and no branch (decided 2026-12-15).
+The coordinator's cloud session cannot push over his remotes, so it commits through the device
+shell and says when `main` is ready; Michael pushes. Push before starting a task, because tasks
+branch from `origin/main`. Tasks still work on their own branch and worktree and end with a
+draft pull request, as under "Finishing".
 
 A **task** is one Claude Code run started from a
 brief in `docs/tasks/`, with no memory of other conversations.
