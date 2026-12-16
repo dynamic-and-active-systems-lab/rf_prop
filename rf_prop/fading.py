@@ -13,7 +13,8 @@ decides nothing of its own. In short:
   properties of a sine wave plus random noise," Bell System Technical Journal 27(1), 1948), and
   the field at two positions d apart is correlated as sin(kd)/(kd), k = 2 pi / wavelength.
 - The fast-fading loss is -10 log10(G) + 10 log10(G_median), so its median over positions is
-  0 dB. Writing s = (X + jY)/sqrt(2) with X and Y standard normal,
+  0 dB. k_factor_db = +inf (`.inf` in YAML) means no scattered part: G = 1 everywhere and the
+  loss is exactly 0 dB, so shadowing can be used alone (docs/INTERFACES.md section 14). Writing s = (X + jY)/sqrt(2) with X and Y standard normal,
   2 (K+1) G = (X + sqrt(2K))^2 + Y^2, which is noncentral chi-square with 2 degrees of freedom
   and noncentrality 2K. So G_median = ncx2.median(2, 2K) / (2 (K+1)). For K = 0 (k_factor_db
   = -inf, Rayleigh) G is exponential with mean 1 and G_median = ln 2.
@@ -37,6 +38,18 @@ each takes a fixed count, so adding a transmitter at the end changes no other tr
   (2 pi w). N = shadowing_waves.
 
 Draws are taken even when shadowing_sigma_db is 0, so the count never depends on the values.
+
+Shadowing covariance (docs/INTERFACES.md section 14). The ensemble covariance of the shadowing at
+P positions, the average over seeds that the construction above targets, is
+sigma^2 exp(-d_ij / d_c), with d_ij the horizontal geodesic distance between positions i and j
+(Gudmundson 1991, as above): shadowing_correlation, shadowing_covariance_db2 and
+FadingField.shadowing_covariance_db2. It is exact for the construction: the average over seeds of
+(2/N) sum_n cos(k_n . x + phi_n) cos(k_n . y + phi_n) is the average of cos(k . (x - y)), which
+for a uniform direction is the average of J0(|k| d), and the length distribution was chosen so
+that this is exp(-d / d_c). The field itself measures d in the site's east-north plane, the
+covariance along the geodesic; over a site the two differ by far less than a millimeter per
+kilometer. The exponential is a positive definite function in the plane (its two-dimensional
+Fourier transform, the spectrum above, is positive), so the matrix is positive semidefinite.
 """
 
 from __future__ import annotations
@@ -82,7 +95,7 @@ class FadingSettings:
 
     @property
     def k_linear(self) -> float:
-        """K as a power ratio; 0 for k_factor_db = -inf (Rayleigh)."""
+        """K as a power ratio; 0 for k_factor_db = -inf (Rayleigh), inf for +inf (no scattered part)."""
         return 0.0 if self.k_factor_db == -math.inf else 10.0 ** (self.k_factor_db / 10.0)
 
 
@@ -119,8 +132,8 @@ def read_settings(fading: dict, where: str = "fading") -> FadingSettings:
         raise ScenarioError(f"{where}: with enabled true, missing key(s) {missing}; they have no defaults")
 
     k_db = _number(fading, "k_factor_db", where)
-    if math.isnan(k_db) or k_db == math.inf:
-        raise ScenarioError(f"{where}.k_factor_db: must be finite or -.inf (Rayleigh), got {k_db!r}")
+    if math.isnan(k_db):
+        raise ScenarioError(f"{where}.k_factor_db: must be a number, -.inf (Rayleigh) or .inf (no fast fading), got {k_db!r}")
     sigma_db = _number(fading, "shadowing_sigma_db", where)
     if not (math.isfinite(sigma_db) and sigma_db >= 0.0):
         raise ScenarioError(f"{where}.shadowing_sigma_db: must be finite and >= 0, got {sigma_db!r}")
@@ -141,10 +154,13 @@ def rician_median_gain(k_linear: float) -> float:
     """Median of the Rician power gain G (mean 1) for a K-factor given as a power ratio.
 
     2 (K+1) G is noncentral chi-square, 2 degrees of freedom, noncentrality 2K (module
-    docstring). K = 0 is the exponential distribution, median ln 2.
+    docstring). K = 0 is the exponential distribution, median ln 2. K = inf is no scattered part:
+    G = 1 always, so the median is 1.
     """
-    if not (k_linear >= 0.0 and math.isfinite(k_linear)):
-        raise ValueError(f"k_linear must be finite and >= 0, got {k_linear!r}")
+    if not (k_linear >= 0.0):
+        raise ValueError(f"k_linear must be >= 0, got {k_linear!r}")
+    if k_linear == math.inf:
+        return 1.0
     if k_linear == 0.0:
         return math.log(2.0)
     from scipy.stats import ncx2
@@ -174,8 +190,11 @@ class FadingField:
         s = self.settings
         self._g_median = rician_median_gain(s.k_linear)
         k = s.k_linear
-        self._direct = math.sqrt(k / (k + 1.0))
-        self._scatter = math.sqrt(1.0 / (k + 1.0))
+        if k == math.inf:  # no scattered part (section 14): h = 1 exactly
+            self._direct, self._scatter = 1.0, 0.0
+        else:
+            self._direct = math.sqrt(k / (k + 1.0))
+            self._scatter = math.sqrt(1.0 / (k + 1.0))
         fast_gen = rng.stream(scenario.seed, FAST_FADING_STREAM)
         shadow_gen = rng.stream(scenario.seed, SHADOWING_STREAM)
         for tx in scenario.transmitters:
@@ -218,7 +237,8 @@ class FadingField:
         broadcast; returns float64 of the broadcast shape (0-dimensional for scalars).
         """
         self._check_id(transmitter_id)
-        if not self.enabled:
+        if not self.enabled or self._scatter == 0.0:
+            # Off, or k_factor_db = +inf: no scattered part, so the loss is exactly 0 dB.
             shape = np.broadcast_shapes(np.shape(lat_deg), np.shape(lon_deg), np.shape(amsl_m))
             return np.zeros(shape, dtype=np.float64)
         s = self._scattered(transmitter_id, lat_deg, lon_deg, amsl_m)
@@ -227,6 +247,20 @@ class FadingField:
         with np.errstate(divide="ignore"):
             # G = 0 exactly (never seen in practice) gives an infinite loss, which is the physics.
             return np.asarray(-10.0 * np.log10(g) + 10.0 * math.log10(self._g_median), dtype=np.float64)
+
+    def shadowing_covariance_db2(self, lat_deg: ArrayLike, lon_deg: ArrayLike) -> FloatArray:
+        """Ensemble covariance of the shadowing at P platform positions, dB squared, shape (P, P).
+
+        shadowing_covariance_db2 with this field's shadowing_sigma_db and
+        shadowing_corr_distance_m; all zeros when fading is not enabled (the shadowing is then 0
+        everywhere). The same for every transmitter; different transmitters' shadowing is
+        independent, so their cross-covariance is 0 (docs/INTERFACES.md section 14).
+        """
+        lat, lon = _positions(lat_deg, lon_deg)
+        if not self.enabled:
+            return np.zeros((lat.size, lat.size), dtype=np.float64)
+        s = self.settings
+        return shadowing_covariance_db2(s.shadowing_sigma_db, s.shadowing_corr_distance_m, lat, lon)
 
     # --- internals ---------------------------------------------------------------------------
 
@@ -247,7 +281,57 @@ class FadingField:
             raise ValueError(f"transmitter_id {transmitter_id!r} is not in the scenario; it has {list(self._ids)}")
 
 
+def shadowing_correlation(corr_distance_m: float, lat_deg: ArrayLike, lon_deg: ArrayLike) -> FloatArray:
+    """Correlation of the shadowing between P positions: exp(-d_ij / corr_distance_m), shape (P, P).
+
+    lat_deg, lon_deg: 1-D arrays of length P. d_ij is the horizontal geodesic distance in meters
+    (docs/INTERFACES.md section 2); shadowing ignores height, so positions over one spot have
+    correlation 1 (Gudmundson 1991; docs/INTERFACES.md sections 13 and 14). The matrix is
+    symmetric, with ones on the diagonal, and positive semidefinite.
+    """
+    corr_distance_m = float(corr_distance_m)
+    if not (math.isfinite(corr_distance_m) and corr_distance_m > 0.0):
+        raise ValueError(f"corr_distance_m must be finite and > 0, got {corr_distance_m!r}")
+    lat, lon = _positions(lat_deg, lon_deg)
+    # Upper triangle only, mirrored, so the matrix is exactly symmetric whatever the geodesic's rounding.
+    iu, ju = np.triu_indices(lat.size, k=1)
+    d_m = geometry.ground_distance_m(lat[iu], lon[iu], lat[ju], lon[ju])
+    out = np.eye(lat.size, dtype=np.float64)
+    out[iu, ju] = np.exp(-d_m / corr_distance_m)
+    out[ju, iu] = out[iu, ju]
+    return out
+
+
+def shadowing_covariance_db2(sigma_db: float, corr_distance_m: float, lat_deg: ArrayLike, lon_deg: ArrayLike) -> FloatArray:
+    """Covariance of the shadowing between P positions, dB squared, shape (P, P).
+
+    sigma_db**2 times shadowing_correlation: the ensemble covariance of the field of
+    docs/INTERFACES.md section 13 for one transmitter (section 14). Not the sample covariance of
+    one seed's field, which scatters around it.
+    """
+    sigma_db = float(sigma_db)
+    if not (math.isfinite(sigma_db) and sigma_db >= 0.0):
+        raise ValueError(f"sigma_db must be finite and >= 0, got {sigma_db!r}")
+    return sigma_db * sigma_db * shadowing_correlation(corr_distance_m, lat_deg, lon_deg)
+
+
 # --- helpers ------------------------------------------------------------------------------------
+
+
+def _positions(lat_deg: ArrayLike, lon_deg: ArrayLike) -> tuple[np.ndarray, np.ndarray]:
+    """1-D float64 latitude and longitude arrays of one length, or ValueError naming the argument."""
+    lat = np.asarray(lat_deg, dtype=np.float64)
+    lon = np.asarray(lon_deg, dtype=np.float64)
+    for name, a in (("lat_deg", lat), ("lon_deg", lon)):
+        if a.ndim != 1:
+            raise ValueError(f"{name} must be a 1-D array, got {a.ndim} dimensions")
+        if not np.all(np.isfinite(a)):
+            raise ValueError(f"{name} must be finite")
+    if lat.size != lon.size:
+        raise ValueError(f"lat_deg and lon_deg must have the same length, got {lat.size} and {lon.size}")
+    if np.any(np.abs(lat) > 90.0):
+        raise ValueError("lat_deg must be between -90 and 90 degrees")
+    return lat, lon
 
 
 def _number(d: dict, key: str, where: str) -> float:
