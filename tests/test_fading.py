@@ -136,7 +136,6 @@ def test_example_scenario_placeholder_section_loads_as_off():
     (dict(settings(), sigma_db=1), "unknown"),
     ({"enabled": False, "k_factr_db": 6}, "unknown"),
     ({"enabled": "yes"}, "enabled"),
-    (settings(k_factor_db=math.inf), "k_factor_db"),
     (settings(k_factor_db=math.nan), "k_factor_db"),
     (settings(k_factor_db=True), "k_factor_db"),
     (settings(sigma_db=-1.0), "shadowing_sigma_db"),

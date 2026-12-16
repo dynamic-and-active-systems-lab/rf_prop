@@ -12,6 +12,13 @@ listed. Dates are when the change reached `main`.
   Results changed for the same inputs: none (checked bit for bit on 300 positions, task rp1-1).
   New dependency: `scipy`.
 - The example scenario's `fading` section now uses section 13's keys.
+- **Batched link, shadowing covariance, edge cases** (2026-12-16, contract section 14, task rp1-2):
+  `Link.received_power_batch` and `BatchResult` (N transmitter positions by M platform positions,
+  same numbers as `received_power` to 1e-6 dB), `fading.shadowing_correlation` and
+  `shadowing_covariance_db2`, an opt-in `null_floor_dbm`, `OutsideTerrainError` (a `ValueError`)
+  with `outside="raise"` or `"mask"`, `k_factor_db: .inf` meaning no fast fading, and
+  `rf_prop.__version__`. Results changed for the same inputs: none (`received_power` checked bit
+  for bit on 300 pairs, task rp1-2).
 
 ## 0.1.0 (2026-12-15)
 

@@ -64,6 +64,10 @@ CONTRACT = {
         "scenario_from_dict": ["d", "path"],
     },
     link: {"received_power": ["scenario", "transmitter", "platform", "attitude"]},
+    fading: {
+        "shadowing_correlation": ["corr_distance_m", "lat_deg", "lon_deg"],
+        "shadowing_covariance_db2": ["sigma_db", "corr_distance_m", "lat_deg", "lon_deg"],
+    },
 }
 
 CASES = [(mod, name, params) for mod, funcs in CONTRACT.items() for name, params in funcs.items()]
@@ -115,6 +119,23 @@ def test_fading_api():
         "self", "transmitter_id", "lat_deg", "lon_deg", "amsl_m"]
     assert list(inspect.signature(link.Link.faded_power).parameters) == ["self", "transmitter", "platform", "attitude"]
     assert isinstance(inspect.getattr_static(link.LinkResult, "faded_power_dbm"), property)
+
+
+def test_batch_api():
+    """Section 14: the batched link call, its result, the covariance method and the error."""
+    import rf_prop
+
+    params = inspect.signature(link.Link.received_power_batch).parameters
+    assert list(params) == ["self", "transmitter", "tx_lat_deg", "tx_lon_deg", "platform_lat_deg",
+                            "platform_lon_deg", "platform_amsl_m", "attitude", "null_floor_dbm", "outside"]
+    assert params["attitude"].default is None
+    for name, default in (("null_floor_dbm", None), ("outside", "raise")):
+        assert params[name].kind is inspect.Parameter.KEYWORD_ONLY and params[name].default == default
+    names = set(link.BatchResult.__dataclass_fields__)
+    assert {"received_power_dbm", "near_loss_db", "far_loss_db", "blend_weight", "valid", "at_floor"} <= names
+    assert list(inspect.signature(fading.FadingField.shadowing_covariance_db2).parameters) == ["self", "lat_deg", "lon_deg"]
+    assert issubclass(terrain.OutsideTerrainError, ValueError)
+    assert isinstance(rf_prop.__version__, str)
 
 
 def test_cli_dispatches_known_commands():
