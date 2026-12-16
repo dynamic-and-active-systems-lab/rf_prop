@@ -85,6 +85,15 @@ class LinkResult:
     tx_cover_loss_db: float = 0.0
     elevation_sources: tuple[str, ...] = ()
     notes: dict = field(default_factory=dict)
+    # Shadowing and fast fading at the platform's reported position (docs/INTERFACES.md section 13),
+    # positive dB losses. Filled by Link.faded_power; 0.0 from received_power or with fading off.
+    shadowing_db: float = 0.0
+    fading_db: float = 0.0
+
+    @property
+    def faded_power_dbm(self) -> float:
+        """The received power with shadowing and fast fading: received_power_dbm stays the median."""
+        return self.received_power_dbm - self.shadowing_db - self.fading_db
 
 
 class Link:
@@ -243,6 +252,25 @@ class Link:
             elevation_sources=sources,
             notes=notes,
         )
+
+    def faded_power(self, transmitter: TransmitterSpec, platform: GeoPoint, attitude: Attitude) -> LinkResult:
+        """received_power, plus shadowing and fast fading at the platform's reported position.
+
+        received_power_dbm stays the median; shadowing_db and fading_db are filled (0.0 when the
+        scenario's fading is not enabled) and faded_power_dbm combines them (docs/INTERFACES.md
+        section 13). The fields are built from the scenario's seed on the first call.
+        """
+        from .fading import FadingField  # imported here so link.py's other lines stay as they were
+
+        result = self.received_power(transmitter, platform, attitude)
+        fields = self.__dict__.get("_fading_field")
+        if fields is None:
+            fields = self._fading_field = FadingField(self.scenario)
+        if fields.enabled:
+            tid = transmitter.id
+            result.shadowing_db = float(fields.shadowing_db(tid, platform.lat_deg, platform.lon_deg))
+            result.fading_db = float(fields.fast_fading_db(tid, platform.lat_deg, platform.lon_deg, platform.amsl_m))
+        return result
 
     def _far(self, tx, rx_point, d_m, f_hz, near, near_db):
         """ITU-R P.1812 basic loss and the low-transmitter height correction (INTERFACES section 6)."""
