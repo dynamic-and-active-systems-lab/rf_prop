@@ -297,6 +297,16 @@ false) puts the site's clutter on the terrain model's path (rule 3).
 
 The `fading` section is read by `fading.py` (section 13, which defines its keys).
 
+**Imagery is optional and per site** (added 2026-12-17, task rp1-3). A site may list
+`imagery_sources`, background pictures for the viewer only; nothing computed depends on them. Each
+has `name`, `type`, `license` and `attribution` (shown on every page that uses it), and by type:
+`xyz_tiles` (`url` with `{z}`, `{x}`, `{y}` and optionally `{api_key}`; `max_zoom`; `api_key_env`,
+the name of an environment variable holding the key) or `file` (`path` in the site's data folder,
+a georeferenced GeoTIFF, glob allowed). An API key is read from the environment at download time and
+is never written to a file, a log, a cache path or a page. Only sources whose license allows keeping
+copies offline belong here (LINZ Basemaps, CC BY 4.0, does; Google's and Esri's imagery do not). A
+hillshade drawn from the site's own elevation data is always available and needs no entry.
+
 ### Antenna pattern CSV
 
 For tabulated patterns, including NEC output in a later wave:
@@ -334,12 +344,22 @@ with made-up values for building a viewer before real ones exist.
   QGIS and Panoply open these directly.
 - **Volume:** `received_power_dbm(transmitter, height_agl, north, east)`, the median received power at
   the receiver input, on levels of constant receiving-antenna height above the ground below it
-  (`height_agl_m`; terrain following, as surveys fly). Grid positions are `east_m` and `north_m`
+  (`height_agl_m`; terrain following, as surveys fly). Or, with `levels = "altitude_amsl"` in the
+  file's attributes (added 2026-12-17, task rp1-3; absent means `height_agl`),
+  `received_power_dbm(transmitter, altitude_amsl, north, east)` on levels of constant
+  receiving-antenna altitude above sea level (`altitude_amsl_m`, EGM2008), as a flight at one
+  altitude flies. Those levels are the asked-for heights above a reference: by default the highest
+  ground anywhere on the volume's grid, over all transmitters, so every level clears the terrain
+  everywhere; or a reference altitude given explicitly (a take-off point's ground, say). The
+  reference is stored (`reference_amsl_m`, and `height_reference`: `"highest_ground"` or
+  `"given"`). A point where a level would put the antenna below its ground plus 1 m is NaN.
+  The schema stays `signal_volume/1`; readers must look at `levels`. Grid positions are `east_m` and `north_m`
   from the site reference point, with `lat_deg` and `lon_deg` for each. `ground_amsl_m` is stored,
   so views above the transmitter or above sea level are derived by interpolating each column within the
   computed band, never extrapolated. Optional per-point components: `near_loss_db`,
   `far_loss_db`, `blend_weight`, `rx_gain_direct_dbi`.
-- **Section:** the same quantities along one line, `(height_agl, along)`, plus the terrain profile
+- **Section:** the same quantities along one line, `(height_agl, along)` or
+  `(altitude_amsl, along)` as for the volume (the reference there is the highest ground on the line), plus the terrain profile
   under it (`ground_amsl_m`, `clutter_height_m`, `elevation_source_index`), for cross-sections
   that show why a curve looks as it does.
 - **Attributes on both:** the scenario and site files' full text, the code version, the creation
