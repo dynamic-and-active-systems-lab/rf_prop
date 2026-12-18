@@ -21,7 +21,10 @@ Read this first, then the files it points to. Update it as items close.
   uavrt_sim or any other repository.
 - **Users of rf_prop**, each with its own coordinator session, which you cannot see:
   - **uavrt_sim** (UAV-RT's simulator and field validation), pinned to v0.4.0. Its coordinator
-    moves its pin, only after rerunning its validation.
+    moves its pin, only after rerunning its validation and its fast replay of the Cumbria flights
+    (`validation/fast_replay/replay.py`) and refitting w4-1's fading. It asked (2026-12-18) that the
+    CHANGELOG entry of any model change list which predictions move, and by how much, at 0.5 to
+    2.2 km ground distance.
   - **The localization project** (locates a transmitter from received power), pinned to a tag. It
     asked for the batched link call, the shadowing covariance and the edge cases (contract section
     14, v0.2.0) and for speed (`workers`, v0.3.0). An approximate far model (`far_model="fast"`, at
@@ -68,6 +71,9 @@ tell its coordinator (through Michael) what to rerun and refit.
 (`docs/tasks/rp2-1-residual-diagnosis.md`, command `/rp2-1`), committed to `main`; it writes its
 code in `studies/` (the exception to "nothing project-specific", now in `CLAUDE.md`). When its
 report is in, review it and write the brief for the first model change it points to.
+Later the same day uavrt_sim's fast replay (its task w5-1) showed the prediction falling too fast
+beyond about 500 m; an addendum adding that as cause (g) is at the end of the brief, and Michael
+pasted it into the running task.
 
 ## Other open work (details in `docs/PLAN.md`)
 

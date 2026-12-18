@@ -166,3 +166,23 @@ he can supply, such as a measurement that would settle a question the data leave
 Any change to the `rf_prop` package, its tests or the contract; any change to uavrt_sim; NEC
 modeling of the antenna; fading values for use in simulation (uavrt_sim fits those); the detection
 model. Build no model change, however clear the ranking.
+
+## Addendum, 2026-12-18 (sent to the running task by Michael)
+
+uavrt_sim's fast replay of the five Cumbria flights (its task w5-1, `docs/reports/w5-1-fast-replay.md`,
+read-only) shows the prediction falling too fast with distance beyond about 500 m, where this
+model's blend has gone fully to ITU-R P.1812 (blend 250 to 500 m by default): range-line tag A
+heard 28 times from 500 to 1,000 m in simulation against 104 in the field, all on the 400 ft leg to
+the southwest; close in, range-line tag A's 95% SNR point is 8.5 dB too high. A constant offset does
+not fix both. Add one cause to the list:
+
+- **(g) a distance trend in the median model:** the near model (two-ray), the far model (P.1812) or
+  the blend falling off faster with distance than the field, for example from the missing surface
+  wave for a transmitter close to the ground (contract section 9, gap 1).
+
+In step 1, give the residual against ground distance per flight and per leg, so a trend with
+distance (g) can be told from one with direction (d), and give its slope against log10 of
+distance. Using the report's `predictions.csv.gz` (it holds the near and far model's losses
+separately), say whether the trend comes from the near model, the far model or the blend. Use the
+range line as the main evidence for distance; the long-range flight only with the caveat that the
+tags' power in mortality mode is unknown. Include (g) in the ranking. Still build no change.
