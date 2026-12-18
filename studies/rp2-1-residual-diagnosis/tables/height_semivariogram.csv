@@ -1,0 +1,64 @@
+set,pairs,dh_lo_m,dh_hi_m,n_pairs,semivariogram_db2
+surveys,"all pairs, raw",0.0000,5.0000,2387,22.3878
+surveys,"all pairs, raw",5.0000,15.0000,2556,35.9212
+surveys,"all pairs, raw",15.0000,30.0000,3485,43.6648
+surveys,"all pairs, raw",30.0000,60.0000,5100,45.6043
+surveys,"all pairs, raw",60.0000,200.0000,3685,71.2833
+surveys,"same vertical segment, raw",0.0000,5.0000,550,17.6690
+surveys,"same vertical segment, raw",5.0000,15.0000,1026,29.3936
+surveys,"same vertical segment, raw",15.0000,30.0000,1433,36.0968
+surveys,"same vertical segment, raw",30.0000,60.0000,1811,39.4472
+surveys,"same vertical segment, raw",60.0000,200.0000,967,43.6697
+surveys,"same vertical segment, trend removed",0.0000,5.0000,550,17.4280
+surveys,"same vertical segment, trend removed",5.0000,15.0000,1026,26.9004
+surveys,"same vertical segment, trend removed",15.0000,30.0000,1433,28.0699
+surveys,"same vertical segment, trend removed",30.0000,60.0000,1811,26.7080
+surveys,"same vertical segment, trend removed",60.0000,200.0000,967,23.6916
+range line,"all pairs, raw",0.0000,5.0000,1355,6.6766
+range line,"all pairs, raw",5.0000,15.0000,672,26.0058
+range line,"all pairs, raw",15.0000,30.0000,673,26.9369
+range line,"all pairs, raw",30.0000,60.0000,1407,39.4902
+range line,"all pairs, raw",60.0000,200.0000,1143,45.5395
+range line,"same vertical segment, raw",0.0000,5.0000,203,15.4015
+range line,"same vertical segment, raw",5.0000,15.0000,290,28.2791
+range line,"same vertical segment, raw",15.0000,30.0000,227,38.8571
+range line,"same vertical segment, raw",30.0000,60.0000,216,30.6526
+range line,"same vertical segment, raw",60.0000,200.0000,8,10.9217
+range line,"same vertical segment, trend removed",0.0000,5.0000,203,15.1459
+range line,"same vertical segment, trend removed",5.0000,15.0000,290,23.2333
+range line,"same vertical segment, trend removed",15.0000,30.0000,227,24.3850
+range line,"same vertical segment, trend removed",30.0000,60.0000,216,11.6064
+range line,"same vertical segment, trend removed",60.0000,200.0000,8,6.0138
+long-range B (shape only),"all pairs, raw",0.0000,5.0000,4051,1.7366
+long-range B (shape only),"all pairs, raw",5.0000,15.0000,537,4.0215
+long-range B (shape only),"all pairs, raw",15.0000,30.0000,553,5.1273
+long-range B (shape only),"all pairs, raw",30.0000,60.0000,274,13.6144
+long-range B (shape only),"same vertical segment, raw",0.0000,5.0000,150,3.0793
+long-range B (shape only),"same vertical segment, raw",5.0000,15.0000,235,4.5329
+long-range B (shape only),"same vertical segment, raw",15.0000,30.0000,220,3.6136
+long-range B (shape only),"same vertical segment, raw",30.0000,60.0000,65,10.8488
+long-range B (shape only),"same vertical segment, trend removed",0.0000,5.0000,150,3.0192
+long-range B (shape only),"same vertical segment, trend removed",5.0000,15.0000,235,3.8323
+long-range B (shape only),"same vertical segment, trend removed",15.0000,30.0000,220,3.0378
+long-range B (shape only),"same vertical segment, trend removed",30.0000,60.0000,65,3.7755
+collar,"all pairs, raw",0.0000,5.0000,1302,14.2583
+collar,"all pairs, raw",5.0000,15.0000,150,306.5374
+collar,"all pairs, raw",15.0000,30.0000,211,561.4472
+collar,"all pairs, raw",30.0000,60.0000,436,408.1103
+collar,"same vertical segment, raw",0.0000,5.0000,20,23.3913
+collar,"same vertical segment, raw",5.0000,15.0000,52,61.4576
+collar,"same vertical segment, raw",15.0000,30.0000,45,60.3170
+collar,"same vertical segment, raw",30.0000,60.0000,19,98.8621
+collar,"same vertical segment, trend removed",0.0000,5.0000,20,22.1244
+collar,"same vertical segment, trend removed",5.0000,15.0000,52,53.1182
+collar,"same vertical segment, trend removed",15.0000,30.0000,45,37.5119
+collar,"same vertical segment, trend removed",30.0000,60.0000,19,43.2446
+Ponui,"all pairs, raw",0.0000,5.0000,1517,42.9043
+Ponui,"all pairs, raw",5.0000,15.0000,215,102.5024
+Ponui,"all pairs, raw",15.0000,30.0000,297,98.5107
+Ponui,"same vertical segment, raw",0.0000,5.0000,53,119.2467
+Ponui,"same vertical segment, raw",5.0000,15.0000,67,70.9676
+Ponui,"same vertical segment, raw",15.0000,30.0000,25,110.8940
+Ponui,"same vertical segment, trend removed",0.0000,5.0000,46,109.0852
+Ponui,"same vertical segment, trend removed",5.0000,15.0000,61,59.3165
+Ponui,"same vertical segment, trend removed",15.0000,30.0000,25,52.5700

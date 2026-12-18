@@ -1,0 +1,15 @@
+group,elevation,heard,var_before_db2,var_after_db2,variance_removed,mad_before_db,mad_after_db,deep_share_before,deep_share_after,first_harmonic_amplitude_db,second_harmonic_amplitude_db,strongest_from_deg,term_range_db,octants_with_5_pulses,note
+survey A,below 60 deg,1536,45.2846,42.0723,0.0709,4.1624,3.9247,0.0853,0.0742,32.5164,11.2533,42.0000,68.9179,4,
+survey A,60 deg and above,26,74.0607,39.5839,0.4655,5.7189,4.5029,0.1154,0.0385,42.7940,15.7162,322.0000,95.5589,4,
+survey B,below 60 deg,1527,34.3284,32.2670,0.0600,3.5612,3.5065,0.0760,0.0727,0.9654,2.5217,63.0000,6.0781,7,
+survey B,60 deg and above,47,78.9256,23.9003,0.6972,5.3538,2.9532,0.0426,0.0851,9.2002,5.8594,16.0000,26.1380,6,
+range line A,below 60 deg,502,70.5525,59.3177,0.1592,5.1229,5.2046,0.1076,0.1016,2.5985,5.2170,240.0000,14.2381,8,
+range line A,60 deg and above,0,,,,,,,,,,,,,fewer than 12 pulses; not fitted
+range line B,below 60 deg,499,68.3745,40.2278,0.4117,5.6275,3.6235,0.1824,0.1082,6.2997,2.7854,200.0000,15.3504,8,
+range line B,60 deg and above,0,,,,,,,,,,,,,fewer than 12 pulses; not fitted
+collar,below 60 deg,825,70.1577,63.2431,0.0986,3.8562,3.6470,0.0703,0.0655,4.2412,2.0933,148.0000,10.9626,8,
+collar,60 deg and above,34,41.1766,30.6715,0.2551,3.8904,3.7766,0.0294,0.0294,3.4855,2.6175,220.0000,10.5879,4,
+Ponui CH19,below 60 deg,202,101.1932,75.7424,0.2515,4.9400,3.6625,0.1436,0.1238,6.0391,4.5823,347.0000,18.5066,8,
+Ponui CH19,60 deg and above,5,,,,,,,,,,,,,fewer than 12 pulses; not fitted
+Ponui Mauri,below 60 deg,489,47.4036,41.9820,0.1144,3.7384,3.6631,0.0798,0.0838,5.1375,1.3537,210.0000,11.3513,6,
+Ponui Mauri,60 deg and above,19,27.2478,13.5070,0.5043,3.3232,3.2006,0.0526,0.0000,6.0871,2.5244,22.0000,14.2015,0,

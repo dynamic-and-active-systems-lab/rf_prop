@@ -1,0 +1,6 @@
+# Beyond rf_prop itself (pip install -e . from the repository root), which brings numpy, pandas
+# (through xarray) and the rest. The study imports uavrt_sim's validation scripts read-only; they
+# need nothing beyond these.
+pyulog>=1.4        # PX4 flight logs (step 3); 1.4.0 used
+matplotlib>=3.7    # figures; 3.11.2 used
+scipy>=1.10        # rank tests (step 3); 1.18.1 used

@@ -1,0 +1,2 @@
+pulses,finite_both,max_abs_difference_db,p99_abs_difference_db,pulses_over_0p1_db,max_abs_direct_gain_difference_db,max_abs_near_loss_difference_db,worst_pulse_elevation_deg,worst_pulse_near_loss_db,worst_pulse_free_space_minus_near_db
+9054,9054,0.112589,0.037498,14,0.009755,0.119177,0.750724,179.816182,-96.579215

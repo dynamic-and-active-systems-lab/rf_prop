@@ -1,0 +1,15 @@
+correction,letters
+baseline,
+a,a
+g,g
+a+g,ag
+a+g+c,agc
+a+g+c+d,agcd
+a+c+d,acd
+direction cells fitted (d),"Ponui CH19, below 60 deg"
+direction cells fitted (d),"Ponui Mauri, below 60 deg"
+direction cells fitted (d),"collar, below 60 deg"
+direction cells fitted (d),"range line A, below 60 deg"
+direction cells fitted (d),"range line B, below 60 deg"
+direction cells fitted (d),"survey B, 60 deg and above"
+direction cells fitted (d),"survey B, below 60 deg"
