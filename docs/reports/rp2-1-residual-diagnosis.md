@@ -1,6 +1,6 @@
 # Report: task rp2-1, the causes of the model's misfit to the field data, ranked
 
-**Status:** done. **Date:** 2026-12-18. **Branch:** `rp2-1-residual-diagnosis`. **uavrt_sim read
+**Status:** done. **Date:** 2026-12-18. **Branch:** `rp2-1-residual-diagnosis`, commit 36cfda9 (this line added after). **Pull request:** draft. **uavrt_sim read
 at:** `0d66d4ada82edb72b670bee4415e168344d808d1`. No model code, test or contract was changed.
 
 The distance trend in the median model (cause g, from the coordinator's addendum) ranks first. On the range
