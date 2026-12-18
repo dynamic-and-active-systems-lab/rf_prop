@@ -79,6 +79,24 @@ pasted it into the running task.
 The proposed next step is in the plan's row "Next model change: how the far model meets the near
 model": a study task first, then one package change. Waiting for Michael's go.
 
+Michael's concern (2026-12-18): do not overfit the far-range fix to Cumbria's one range-line leg.
+Agreed approach: decide the join from the models' validity (why P.1812 and two-ray differ by 8 dB on
+tag A's paths and 0.2 dB on tag B's), write the rule before comparing with field data, judge it on
+held-out sets, and keep the default unless they improve.
+
+**A held-out far-range set** (2026-12-18): Don Gagne's Zimbabwe painted-dog trip, in Michael's
+OneDrive `FLIGHT_TESTING_DATA/2026-11-Dons_PDC_Testing/` (read-only to tasks). Useful part: "Nov-9
+Afternoon - Test Collar Range Testing", a stationary test collar (146.818 MHz) at a known position,
+the drone hovering 122 m above ground at 2.74, 3.78, 4.42, 5.40 and 6.34 km on one line, Airspy HF+,
+a Telonics RA-2AHS two-element Yagi rotated through 8 headings, IQ saved per heading. Level (fold SNR
+plus noise density) falls 31 dB per decade, 29 to 35 after correcting for the Yagi's pattern
+(MavlinkTagController2 `controller/AntennaPattern.cpp`, main 37082ff: azimuth only, measured at 19
+degrees below the horizon) and the -11 degree heading bias; two-ray falls about 40. Limits: slope
+only (collar power and receiver calibration unknown); flown outward in time order, and the same
+collar read 8 to 13 dB weaker from the same spot in other sessions, so time and distance are mixed;
+collar height on its bush not recorded; no PX4 logs in the dump. Michael emailed Don (2026-12-18)
+about the collar's position, height and handling. The dog runs are not usable for propagation.
+
 ## Other open work (details in `docs/PLAN.md`)
 
 - **Altitude levels from the ground up.** Michael wants levels from the lowest ground to a fixed
