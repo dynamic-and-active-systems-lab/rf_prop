@@ -31,6 +31,9 @@ ELEVATION_TYPES = ("copernicus_glo30", "file")
 # Datum of 1988. The terrain module converts each to EGM2008; add a datum here only with that.
 VERTICAL_DATUMS = ("egm2008", "odn", "nzvd2016", "navd88")
 SURFACE_KINDS = ("surface", "bare_earth")  # surface models include trees and buildings
+IMAGERY_TYPES = ("xyz_tiles", "file")
+# Names the viewer's --basemap option uses for itself; an imagery source may not take them.
+RESERVED_IMAGERY_NAMES = ("hillshade", "none")
 
 
 DATA_DIR_ENV = "RF_PROP_DATA"
@@ -91,6 +94,29 @@ class ElevationSource:
 
 
 @dataclass(frozen=True)
+class ImagerySource:
+    """A background picture of a site for the viewer (docs/INTERFACES.md section 7, "Imagery").
+
+    Nothing computed depends on it. name: short label, unique within the site. type: one of
+    IMAGERY_TYPES. license and attribution: shown on every page that uses the imagery.
+    For "xyz_tiles": url, a tile address with {z}, {x} and {y} (Web Mercator tiles, as OpenStreetMap
+    and most tile servers number them) and optionally {api_key}; max_zoom, the deepest zoom
+    level to fetch; api_key_env, the name of the environment variable holding the key (the key itself
+    is never in the site file). For "file": path, a georeferenced GeoTIFF or glob pattern, taken from
+    the site's data folder when relative.
+    """
+
+    name: str
+    type: str
+    license: str
+    attribution: str
+    url: str | None = None
+    max_zoom: int | None = None
+    api_key_env: str | None = None
+    path: Path | None = None
+
+
+@dataclass(frozen=True)
 class SiteSpec:
     """One site: the area, the elevation data available for it, its ground and its clutter.
 
@@ -115,6 +141,7 @@ class SiteSpec:
     data_folder: Path | None = None
     refractivity_lapse_n_units_per_km: float | None = None
     sea_level_refractivity_n_units: float | None = None
+    imagery_sources: tuple[ImagerySource, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -278,7 +305,7 @@ def load_site(path: str | Path) -> SiteSpec:
         _read_yaml(path),
         str(path),
         ("name", "reference", "bounds", "elevation_sources", "default_elevation"),
-        ("ground_type", "ground", "clutter", "refractivity"),
+        ("ground_type", "ground", "clutter", "refractivity", "imagery_sources"),
     )
     w = str(path)
     data_folder = data_dir() / str(d["name"])
@@ -331,7 +358,56 @@ def load_site(path: str | Path) -> SiteSpec:
         data_folder=data_folder,
         refractivity_lapse_n_units_per_km=lapse,
         sea_level_refractivity_n_units=n0,
+        imagery_sources=_imagery_sources(d.get("imagery_sources"), data_folder, w),
     )
+
+
+def _imagery_sources(v: Any, data_folder: Path, w: str) -> tuple[ImagerySource, ...]:
+    """The site's imagery_sources (docs/INTERFACES.md section 7); () when the key is absent."""
+    if v is None:
+        return ()
+    if not isinstance(v, list):
+        raise ScenarioError(f"{w}.imagery_sources: must be a list")
+    out = []
+    for i, e in enumerate(v):
+        where = f"{w}.imagery_sources[{i}]"
+        common = ("name", "type", "license", "attribution")
+        if not isinstance(e, dict) or e.get("type") not in IMAGERY_TYPES:
+            got = e.get("type") if isinstance(e, dict) else e
+            raise ScenarioError(f"{where}.type: {got!r} is not one of {IMAGERY_TYPES}")
+        if e["type"] == "xyz_tiles":
+            _take(e, where, common + ("url", "max_zoom"), ("api_key_env",))
+        else:
+            _take(e, where, common + ("path",))
+        for k in common:
+            if not isinstance(e[k], str) or not e[k].strip():
+                raise ScenarioError(f"{where}.{k}: must be a non-empty string")
+        name = e["name"]
+        if name in RESERVED_IMAGERY_NAMES:
+            raise ScenarioError(f"{where}.name: {name!r} is reserved for the viewer; choose another name")
+        if e["type"] == "file":
+            out.append(ImagerySource(name, "file", e["license"], e["attribution"],
+                                     path=data_folder / os.path.expanduser(str(e["path"]))))
+            continue
+        url = e["url"]
+        if not isinstance(url, str) or not all(f"{{{k}}}" in url for k in ("z", "x", "y")):
+            raise ScenarioError(f"{where}.url: must contain {{z}}, {{x}} and {{y}}, got {url!r}")
+        if not url.startswith(("https://", "http://")):
+            raise ScenarioError(f"{where}.url: must start with https:// or http://")
+        mz = e["max_zoom"]
+        if isinstance(mz, bool) or not isinstance(mz, int) or not 0 <= mz <= 24:
+            raise ScenarioError(f"{where}.max_zoom: must be a whole number from 0 to 24, got {mz!r}")
+        key_env = e.get("api_key_env")
+        if ("{api_key}" in url) != (key_env is not None):
+            raise ScenarioError(f"{where}: a url with {{api_key}} needs api_key_env, and api_key_env needs {{api_key}} in the url")
+        if key_env is not None and (not isinstance(key_env, str) or not key_env.strip()):
+            raise ScenarioError(f"{where}.api_key_env: must be the name of an environment variable")
+        out.append(ImagerySource(name, "xyz_tiles", e["license"], e["attribution"], url=url, max_zoom=mz,
+                                 api_key_env=key_env))
+    names = [s.name for s in out]
+    if len(set(names)) != len(names):
+        raise ScenarioError(f"{w}.imagery_sources: names must be unique, got {names}")
+    return tuple(out)
 
 
 def _transmitter(t: dict, where: str) -> TransmitterSpec:

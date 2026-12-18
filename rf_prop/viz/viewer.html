@@ -20,17 +20,21 @@
     <label id="field-row">Show <select id="field"></select></label>
     <label>Tag <select id="tag"></select></label>
     <label>Height measured
-      <select id="ref">
-        <option value="agl">above the ground below the drone (as computed)</option>
-        <option value="tag">above the tag</option>
-        <option value="amsl">above sea level</option>
-      </select>
+      <select id="ref"></select>
     </label>
     <label id="reftag-row" hidden>Above which tag <select id="reftag"></select></label>
     <label>Height <output id="height-out"></output>
       <input type="range" id="height">
     </label>
+    <ul id="level-list" class="levels" hidden></ul>
     <p class="note" id="height-note"></p>
+  </section>
+  <section>
+    <label>Background <select id="bg"></select></label>
+    <label>Signal colors, opacity <output id="opacity-out"></output>
+      <input type="range" id="opacity" min="0" max="100" step="5">
+    </label>
+    <p class="note" id="bg-note"></p>
   </section>
   <section id="range-power">
     <div class="row">Colors from <input type="number" id="cmin" step="1"> to <input type="number" id="cmax" step="1"> dBm</div>
@@ -100,6 +104,7 @@
   <div id="tab-about" class="tab" hidden>
     <div id="about"></div>
   </div>
+  <footer id="attribution" hidden></footer>
 </main>
 <script type="application/json" id="uavrt-data">{{DATA}}</script>
 <script>

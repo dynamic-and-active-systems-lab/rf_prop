@@ -26,7 +26,8 @@ dependencies = [
 
 [project.optional-dependencies]
 # The offline viewer and paper figures (rf_prop/viz). plotly carries plotly.js, which the page embeds.
-viz = ["plotly>=5.18", "matplotlib>=3.7"]
+# Pillow encodes the viewer's background pictures (WebP); matplotlib already needs it. Pre-approved in task rp1-3's brief.
+viz = ["plotly>=5.18", "matplotlib>=3.7", "pillow>=9.1"]
 test = ["pytest>=7", "plotly>=5.18", "matplotlib>=3.7"]
 
 [project.scripts]

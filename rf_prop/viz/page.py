@@ -4,6 +4,9 @@ The page holds plotly.js (from the plotly Python package), the data and the view
 all inline. A Content-Security-Policy in the page forbids every network request, so the browser
 itself enforces that the page works offline. Large arrays travel as base64 float32 (little
 endian), which keeps NaN, the files' marker for "no value".
+
+Backgrounds (task rp1-3, viz/basemap.py) travel as data URIs of WebP pictures, which the policy's
+img-src data: allows, and the 3D drape's colors as base64 bytes, three per mesh vertex.
 """
 
 from __future__ import annotations
@@ -16,6 +19,7 @@ from pathlib import Path
 import numpy as np
 import xarray as xr
 
+from . import basemap as basemap_mod
 from . import core
 
 _HERE = Path(__file__).resolve().parent
@@ -88,7 +92,8 @@ def _section_entry(sec: xr.Dataset, label: str, volume: xr.Dataset) -> dict:
         "tag_id": tag_id,
         "synthetic": core.is_synthetic(sec),
         "along_m": _list(along),
-        "height_agl_m": _list(sec["height_agl_m"].values),
+        "levels_m": _list(core.level_values(sec)),
+        "levels": _levels_entry(sec),
         "power": _b64(sec["received_power_dbm"].values),
         "components": {c: _b64(sec[c].values) for c in COMPONENTS if c in sec.variables},
         "ground_amsl_m": _list(sec["ground_amsl_m"].values),
@@ -97,6 +102,35 @@ def _section_entry(sec: xr.Dataset, label: str, volume: xr.Dataset) -> dict:
         "tag_height_agl_m": tag_height_agl_m,
         "notes": notes,
         "attrs": _attrs(sec),
+    }
+
+
+def _levels_entry(ds: xr.Dataset) -> dict:
+    """What the file's levels are: kind "height_agl" or "altitude_amsl", and for altitudes the
+    reference (reference_amsl_m, height_reference)."""
+    out = {"kind": "altitude_amsl" if core.is_altitude(ds) else "height_agl"}
+    if core.is_altitude(ds):
+        out["reference_amsl_m"] = float(ds.attrs["reference_amsl_m"])
+        out["height_reference"] = str(ds.attrs.get("height_reference", ""))
+    return out
+
+
+def _backgrounds_entry(bg: basemap_mod.Backgrounds | None) -> dict:
+    if bg is None:
+        return {"layers": [], "initial": "relief", "drape": None, "notes": []}
+    drape = None
+    if bg.layers and bg.drape_ground_m is not None:
+        drape = {
+            "east_m": _list(bg.drape_east_m), "north_m": _list(bg.drape_north_m), "resolution_m": bg.drape_resolution_m,
+            "ground": _b64(bg.drape_ground_m),
+            "colors": {l.name: base64.b64encode(np.ascontiguousarray(
+                np.where(l.drape_valid[..., None], l.drape_rgb, 160), dtype=np.uint8).tobytes()).decode("ascii")
+                for l in bg.layers if l.drape_rgb is not None},
+        }
+    return {
+        "layers": [{"name": l.name, "label": l.label, "attribution": l.attribution, "license": l.license, "notes": l.notes,
+                    "images": [{k: v for k, v in im.items() if k != "bytes"} for im in l.images]} for l in bg.layers],
+        "initial": bg.initial, "drape": drape, "notes": bg.notes,
     }
 
 
@@ -133,10 +167,11 @@ def _pulses_entry(p: core.Pulses, volume: xr.Dataset) -> dict:
 def build_page(volume: xr.Dataset, *, sections=(), pulses: core.Pulses | None = None,
                compare: xr.Dataset | None = None, title: str = "signal volume",
                volume_label: str = "volume", compare_label: str = "second volume",
-               section_labels=None) -> str:
+               section_labels=None, backgrounds: basemap_mod.Backgrounds | None = None) -> str:
     """Return the viewer's HTML for one volume, optional sections, measured pulses, and an
     optional second volume for a difference view (refused, GridMismatchError, unless both share
-    their grid)."""
+    their grid). backgrounds (basemap.build) are drawn under the signal; without them the map
+    shows relief from the volume's own ground heights, as before."""
     if compare is not None:
         core.check_same_grid(volume, compare)
     files = [_file_entry(volume, volume_label)]
@@ -156,7 +191,10 @@ def build_page(volume: xr.Dataset, *, sections=(), pulses: core.Pulses | None = 
     section_labels = list(section_labels or [f"section {i + 1}" for i in range(len(sections))])
     data = {
         "title": title,
-        "grid": {k: _list(volume[k].values) for k in ("east_m", "north_m", "height_agl_m")},
+        "grid": {"east_m": _list(volume["east_m"].values), "north_m": _list(volume["north_m"].values),
+                 "levels_m": _list(core.level_values(volume))},
+        "levels": _levels_entry(volume),
+        "backgrounds": _backgrounds_entry(backgrounds),
         "tags": tags,
         "relief": _b64(relief),
         "files": files,
@@ -166,9 +204,11 @@ def build_page(volume: xr.Dataset, *, sections=(), pulses: core.Pulses | None = 
         "sections": [_section_entry(s, lab, volume) for s, lab in zip(sections, section_labels)],
         "pulses": _pulses_entry(pulses, volume) if pulses is not None else None,
         "page_notes": ("Built by rf_prop's viewer. Everything this page shows is inside this one file; it "
-                       "makes no network request and works offline. Shaded relief is computed from the volume's stored "
-                       "ground heights (Horn 1981). Colors: viridis for power, ColorBrewer RdBu for differences, "
-                       "plasma for measured pulses, all readable with the common color vision deficiencies."),
+                       "makes no network request and works offline. The relief background is computed from the volume's "
+                       "stored ground heights (Horn 1981); the hillshade background from the site's elevation data at "
+                       "finer spacing, lit from the north-west (azimuth 315 degrees) at 45 degrees (Horn 1981). Colors: "
+                       "viridis for power, ColorBrewer RdBu for differences, plasma for measured pulses, all readable with "
+                       "the common color vision deficiencies."),
     }
     # JSON inside a script element: escape "<" so no text in the files can close the element.
     data_json = json.dumps(data, allow_nan=False, separators=(",", ":")).replace("<", "\\u003c")

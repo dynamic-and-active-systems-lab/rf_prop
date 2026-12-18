@@ -131,3 +131,62 @@ def test_cli_extra_commands_replace_builtins(capsys):
     assert seen == [(["volume", "x.yaml"], "mine")]
     assert cli.main([], prog="mine") == 0
     assert "usage: mine <command>" in capsys.readouterr().out
+
+
+# --- imagery sources (docs/INTERFACES.md section 7, task rp1-3) ----------------------------------
+
+
+def test_ponui_lists_linz_aerial_imagery():
+    from rf_prop.scenario import load_site
+
+    site = load_site(ROOT / "sites" / "ponui" / "site.yaml")
+    (src,) = site.imagery_sources
+    assert (src.name, src.type, src.max_zoom, src.api_key_env) == ("linz_aerial", "xyz_tiles", 22, "LINZ_BASEMAPS_API_KEY")
+    assert "{api_key}" in src.url and src.license == "CC BY 4.0" and "LINZ" in src.attribution
+
+
+def test_sites_without_imagery_still_load():
+    from rf_prop.scenario import load_site
+
+    for name in ("cumbria-ambleside", "cumbria-graythwaite"):
+        assert load_site(ROOT / "sites" / name / "site.yaml").imagery_sources == ()
+
+
+def _site_with(tmp_path, imagery: str) -> Path:
+    text = (ROOT / "sites" / "cumbria-ambleside" / "site.yaml").read_text() + "\nimagery_sources:\n" + imagery
+    p = tmp_path / "site.yaml"
+    p.write_text(text)
+    return p
+
+
+def test_file_imagery_path_is_in_the_data_folder(tmp_path):
+    from rf_prop.scenario import load_site
+
+    site = load_site(_site_with(tmp_path, "  - {name: ortho, type: file, path: ortho/*.tif, license: CC BY 4.0, attribution: X}\n"))
+    assert site.imagery_sources[0].path == site.data_folder / "ortho" / "*.tif"
+
+
+@pytest.mark.parametrize("entry,match", [
+    ("{name: a, type: wms, license: L, attribution: A}", "type"),
+    ("{name: hillshade, type: file, path: a.tif, license: L, attribution: A}", "reserved"),
+    ("{name: a, type: file, path: a.tif, license: L}", "missing"),
+    ("{name: a, type: file, path: a.tif, url: 'https://x/{z}/{x}/{y}', license: L, attribution: A}", "unknown"),
+    ("{name: a, type: xyz_tiles, url: 'https://x/{z}/{x}.png', max_zoom: 18, license: L, attribution: A}", "url"),
+    ("{name: a, type: xyz_tiles, url: 'https://x/{z}/{x}/{y}.png?k={api_key}', max_zoom: 18, license: L, attribution: A}", "api_key_env"),
+    ("{name: a, type: xyz_tiles, url: 'https://x/{z}/{x}/{y}.png', max_zoom: 18, api_key_env: K, license: L, attribution: A}", "api_key_env"),
+    ("{name: a, type: xyz_tiles, url: 'https://x/{z}/{x}/{y}.png', max_zoom: 30, license: L, attribution: A}", "max_zoom"),
+    ("{name: a, type: xyz_tiles, url: 'https://x/{z}/{x}/{y}.png', max_zoom: 18, api_key: abc, license: L, attribution: A}", "unknown"),
+])
+def test_bad_imagery_entries_are_rejected(tmp_path, entry, match):
+    from rf_prop.scenario import load_site
+
+    with pytest.raises(ScenarioError, match=match):
+        load_site(_site_with(tmp_path, f"  - {entry}\n"))
+
+
+def test_imagery_names_are_unique(tmp_path):
+    from rf_prop.scenario import load_site
+
+    e = "  - {name: a, type: file, path: a.tif, license: L, attribution: A}\n"
+    with pytest.raises(ScenarioError, match="unique"):
+        load_site(_site_with(tmp_path, e + e))

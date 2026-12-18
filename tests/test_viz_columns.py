@@ -123,3 +123,48 @@ def test_same_grid_check():
 def test_color_ranges():
     assert core.power_range_dbm(np.array([-123.0, -101.0, np.nan])) == (-125.0, -100.0)
     assert core.difference_range_db(np.array([0.2, -0.1])) == 1.0
+
+
+# --- files on altitude levels (task rp1-3) --------------------------------------------------------
+
+
+def test_altitude_file_mirrors_a_ground_file():
+    """Power linear in altitude, stored on altitude levels: the above-the-ground view is that line at
+    ground + height, blank where it falls outside the levels or below a NaN level, never extrapolated."""
+    ref = 90.0  # the ground here runs from 95 m to 130 m, so the low levels are NaN over the high ground
+    ds = synthetic_volume(n_east=21, n_north=21, levels="altitude_amsl", reference_amsl_m=ref)
+    assert core.is_altitude(ds) and core.native_reference(ds) == "amsl"
+    alts = core.level_values(ds)
+    np.testing.assert_array_equal(alts, ref + np.array(HEIGHTS))
+    ground = ds["ground_amsl_m"].values.astype(float)
+    below = alts[:, None, None] < ground[None] + 1.0
+    assert below.any()
+    p = -150.0 + 0.25 * np.broadcast_to(alts[:, None, None], below.shape)
+    ds["received_power_dbm"].values[:] = np.where(below, np.nan, p)[None].astype(np.float32)
+    # Native levels come back as stored.
+    np.testing.assert_array_equal(core.overhead_slice(ds, "amsl", alts[2], tag=0), ds["received_power_dbm"].values[0, 2])
+    checked = 0
+    for h in (5.0, 30.0, 80.0, 150.0):
+        s = core.overhead_slice(ds, "agl", h, tag=0)
+        z = ground + h
+        # Inside: between the lowest level with a value in that column and the top level.
+        lowest_valid = np.where(below, np.inf, alts[:, None, None]).min(axis=0)
+        inside = (z >= lowest_valid) & (z <= alts[-1])
+        np.testing.assert_allclose(s[inside], -150.0 + 0.25 * z[inside], rtol=0, atol=1e-4)
+        # Outside, or bracketed by a NaN level: blank.
+        assert np.all(np.isnan(s[~inside]))
+        checked += int(inside.sum())
+    assert checked > 100
+    # Vertical slices span the levels and agree with the column interpolation.
+    dist, zz, v, g = core.vertical_slice(ds, "east", 10, tag=0)
+    assert zz[-1] == alts[-1] and zz[0] >= alts[0]
+    want = np.stack([core.column_interp(np.broadcast_to(alts[:, None], (alts.size, dist.size)),
+                                        ds["received_power_dbm"].values[0, :, 10, :].astype(float), z) for z in zz])
+    np.testing.assert_array_equal(v, want)
+
+
+def test_grids_on_different_level_kinds_are_not_the_same_grid():
+    a = synthetic_volume(n_east=11, n_north=11)
+    b = synthetic_volume(n_east=11, n_north=11, levels="altitude_amsl")
+    with pytest.raises(core.GridMismatchError, match="levels"):
+        core.check_same_grid(a, b)

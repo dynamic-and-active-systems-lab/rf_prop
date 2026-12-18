@@ -2,10 +2,15 @@
 // together with plotly.js and the data; it makes no network request.
 //
 // Height references: volumes store power on levels of constant height above the ground below the
-// drone. Above-the-tag and above-sea-level views interpolate each column linearly in dB between
-// the two stored levels that bracket the wanted height, and are blank outside the stored band.
-// This is the same arithmetic as rf_prop/viz/core.py column_interp; tests/test_viz_js.py runs
-// both on the same columns.
+// drone, or (task rp1-3) on levels of constant altitude above sea level (D.levels.kind). The
+// levels a file was computed on are its native reference; the other views interpolate each column
+// linearly in dB between the two stored levels that bracket the wanted height, and are blank
+// outside the stored band or where a bracketing level has no value (an altitude level below the
+// ground). This is the same arithmetic as rf_prop/viz/core.py column_interp; tests/test_viz_js.py
+// runs both on the same columns.
+//
+// Backgrounds (task rp1-3): pictures embedded per transmitter square (D.backgrounds), drawn under
+// the signal on the map as layout images, and as per-vertex colors of a mesh in the 3D view.
 "use strict";
 
 // ---- pure functions (also run under node by the tests) -----------------------------------------
@@ -60,8 +65,12 @@ if (typeof module !== "undefined") module.exports = { columnInterp, locate, bili
 if (typeof document !== "undefined") (function () {
   const D = JSON.parse(document.getElementById("uavrt-data").textContent);
   const $ = (id) => document.getElementById(id);
-  const E = D.grid.east_m, N = D.grid.north_m, HAGL = D.grid.height_agl_m;
-  const nE = E.length, nN = N.length, nH = HAGL.length, nT = D.tags.length;
+  const E = D.grid.east_m, N = D.grid.north_m, LV = D.grid.levels_m;
+  const ALT = D.levels.kind === "altitude_amsl", NATIVE = ALT ? "amsl" : "agl";
+  const REF = ALT ? D.levels.reference_amsl_m : 0;
+  const REF_WORDS = ALT ? (D.levels.height_reference === "highest_ground" ? "the highest ground" : "the reference") : "";
+  const nE = E.length, nN = N.length, nH = LV.length, nT = D.tags.length;
+  const BG = D.backgrounds || { layers: [], initial: "relief", drape: null, notes: [] };
   const files = D.files.map((f) => ({ ...f, power: decodeF32(f.power), ground: decodeF32(f.ground) }));
   const relief = decodeF32(D.relief);
   const dE = nE > 1 ? (E[nE - 1] - E[0]) / (nE - 1) : 50, dN = nN > 1 ? (N[nN - 1] - N[0]) / (nN - 1) : 50;
@@ -75,8 +84,8 @@ if (typeof document !== "undefined") (function () {
   const OKABE_ITO = ["#0072B2", "#E69F00", "#009E73", "#CC79A7", "#56B4E9", "#D55E00", "#F0E442", "#000000"];
 
   const S = {
-    field: "f0", tag: nT > 1 ? "max" : 0, ref: "agl", refTag: 0,
-    hIdx: 0, hVal: { tag: 50, amsl: 0 },
+    field: "f0", tag: nT > 1 ? "max" : 0, ref: NATIVE, refTag: 0,
+    hIdx: 0, hVal: { tag: 50, amsl: 0, agl: 30 }, bg: BG.initial, opacity: 0.78,
     prange: D.ranges.power.slice(), dmax: D.ranges.diff || 3,
     thrOn: false, thr: Math.round((D.ranges.power[0] + D.ranges.power[1]) / 2),
     cross: { n: Math.floor(nN / 2), e: Math.floor(nE / 2) }, line: null,
@@ -87,8 +96,13 @@ if (typeof document !== "undefined") (function () {
   // Start the "above the tag" slider at the first stored level above the tag, a height that
   // exists near every tag; and the sea-level slider in the middle of the band.
   const gmin = Math.min(...files[0].ground.filter(Number.isFinite)), gmax = Math.max(...files[0].ground.filter(Number.isFinite));
-  S.hVal.amsl = Math.round((gmin + HAGL[0] + gmax + HAGL[nH - 1]) / 2 / 5) * 5;
-  S.hVal.tag = Math.round(HAGL[Math.min(2, nH - 1)]);
+  // The band of altitudes the levels span, over the whole grid.
+  const ZLO = ALT ? LV[0] : gmin + LV[0], ZHI = ALT ? LV[nH - 1] : gmax + LV[nH - 1];
+  const levelAmsl = (g, k) => (ALT ? LV[k] : g + LV[k]);
+  const fmtLevel = (v) => (ALT ? v.toFixed(1) : String(v));
+  S.hVal.amsl = Math.round((ZLO + ZHI) / 2 / 5) * 5;
+  S.hVal.tag = ALT ? Math.round(LV[Math.min(2, nH - 1)] - (nT ? D.tags[0].amsl_m : gmin)) : Math.round(LV[Math.min(2, nH - 1)]);
+  S.hVal.agl = Math.max(1, Math.round((ZLO + ZHI - gmin - gmax) / 2 / 5) * 5);
   S.iso[0].level = Math.round(S.thr); S.iso[1].level = S.iso[0].level - 10; S.iso[2].level = S.iso[0].level + 10;
   // When the tag is first selected the cross goes through the first tag.
   if (nT > 0) {
@@ -127,21 +141,23 @@ if (typeof document !== "undefined") (function () {
     return out;
   }
 
-  function targetAmsl() {
+  function targetAmsl(g) {
+    // The wanted height above sea level in a column whose ground is g (only "agl" depends on it).
+    if (S.ref === "agl") return g + S.hVal.agl;
     return S.ref === "amsl" ? S.hVal.amsl : tagAmsl(S.refTag) + S.hVal.tag;
   }
 
   function overheadPerTag(f, t) {
     const out = new Float64Array(nN * nE);
-    if (S.ref === "agl") {
+    if (S.ref === NATIVE) {
       for (let n = 0; n < nN; n++) for (let e = 0; e < nE; e++) out[n * nE + e] = P(f, t, S.hIdx, n, e);
       return out;
     }
-    const z = targetAmsl(), zl = new Float64Array(nH), vl = new Float64Array(nH);
+    const zl = new Float64Array(nH), vl = new Float64Array(nH);
     for (let n = 0; n < nN; n++) for (let e = 0; e < nE; e++) {
       const g = G(f, n, e);
-      for (let k = 0; k < nH; k++) { zl[k] = g + HAGL[k]; vl[k] = P(f, t, k, n, e); }
-      out[n * nE + e] = columnInterp(zl, vl, z);
+      for (let k = 0; k < nH; k++) { zl[k] = levelAmsl(g, k); vl[k] = P(f, t, k, n, e); }
+      out[n * nE + e] = columnInterp(zl, vl, targetAmsl(g));
     }
     return out;
   }
@@ -167,7 +183,7 @@ if (typeof document !== "undefined") (function () {
       const a = locate(N, p.n), b = locate(E, p.e);
       if (!a || !b) return null;
       const g = bilinear((i, j) => G(f, i, j), a, b);
-      const vl = HAGL.map((_, k) => bilinear((i, j) => P(f, t, k, i, j), a, b));
+      const vl = LV.map((_, k) => bilinear((i, j) => P(f, t, k, i, j), a, b));
       return { g, vl };
     });
   }
@@ -177,7 +193,8 @@ if (typeof document !== "undefined") (function () {
     const grounds = fs.map((f) => sliceColumns(f, 0, pts).map((c) => (c ? c.g : NaN)));
     const allG = grounds.flat().filter(Number.isFinite);
     if (!allG.length) return null;
-    const nz = 120, z0 = Math.min(...allG) + HAGL[0], z1 = Math.max(...allG) + HAGL[nH - 1];
+    const nz = 120, z0 = ALT ? Math.max(LV[0], Math.min(...allG)) : Math.min(...allG) + LV[0];
+    const z1 = ALT ? LV[nH - 1] : Math.max(...allG) + LV[nH - 1];
     const zs = Array.from({ length: nz }, (_, i) => z0 + (z1 - z0) * i / (nz - 1));
     const per = fs.map((f) => ts.map((t) => {
       const cols = sliceColumns(f, t, pts);
@@ -185,7 +202,7 @@ if (typeof document !== "undefined") (function () {
       const zl = new Float64Array(nH);
       cols.forEach((c, p) => {
         if (!c) { for (let k = 0; k < nz; k++) out[k * pts.length + p] = NaN; return; }
-        for (let k = 0; k < nH; k++) zl[k] = c.g + HAGL[k];
+        for (let k = 0; k < nH; k++) zl[k] = levelAmsl(c.g, k);
         for (let k = 0; k < nz; k++) out[k * pts.length + p] = columnInterp(zl, c.vl, zs[k]);
       });
       return out;
@@ -195,8 +212,9 @@ if (typeof document !== "undefined") (function () {
 
   function sliceShownHeight(groundAlong) {
     // The overhead map's height, drawn on a vertical slice.
-    if (S.ref === "agl") return groundAlong.map((g) => (Number.isFinite(g) ? g + HAGL[S.hIdx] : null));
-    const z = targetAmsl();
+    if (S.ref === NATIVE) return groundAlong.map((g) => (Number.isFinite(g) ? levelAmsl(g, S.hIdx) : null));
+    if (S.ref === "agl") return groundAlong.map((g) => (Number.isFinite(g) ? g + S.hVal.agl : null));
+    const z = targetAmsl(0);
     return groundAlong.map(() => z);
   }
 
@@ -316,27 +334,38 @@ if (typeof document !== "undefined") (function () {
 
   const fmt = (v) => (Number.isFinite(v) ? v.toFixed(1) : "none");
 
+  const bgLayer = () => BG.layers.find((l) => l.name === S.bg) || null;
+
+  function backgroundImages() {
+    // The chosen background's pictures, one per transmitter square, under every trace.
+    const l = bgLayer();
+    if (!l) return [];
+    return l.images.map((im) => ({ source: im.src, xref: "x", yref: "y", x: im.west_m, y: im.north_m,
+      sizex: im.width_m, sizey: im.height_m, xanchor: "left", yanchor: "top", sizing: "stretch", layer: "below", opacity: 1 }));
+  }
+
   function drawMap() {
     const vals = overhead();
     const z = to2d(vals, nN, nE);
     const [lo, hi] = zr();
     const rmin = Math.min(...relief.filter(Number.isFinite)), rmax = Math.max(...relief.filter(Number.isFinite));
-    const traces = [
-      { type: "heatmap", x: E, y: N, z: to2d(relief, nN, nE), colorscale: "Greys", reversescale: true,
-        zmin: rmin - 0.15 * (rmax - rmin), zmax: rmax, showscale: false, hoverinfo: "skip", name: "relief" },
+    const traces = [];
+    if (S.bg === "relief") traces.push({ type: "heatmap", x: E, y: N, z: to2d(relief, nN, nE), colorscale: "Greys", reversescale: true,
+      zmin: rmin - 0.15 * (rmax - rmin), zmax: rmax, showscale: false, hoverinfo: "skip", name: "relief" });
+    traces.push(
       { type: "contour", x: E, y: N, z: to2d(files[0].ground, nN, nE), showscale: false, hoverinfo: "skip",
         contours: { coloring: "none", showlabels: true, labelfont: { size: 9, color: "#444" } },
         line: { color: "rgba(60,40,20,0.45)", width: 0.8 }, ncontours: 12, name: "ground contours" },
-    ];
+    );
     const hover = `east %{x:.0f} m, north %{y:.0f} m<br>%{customdata:.1f} ${unitShort()}<extra></extra>`;
     if (S.thrOn && !isDiff()) {
       const heard = to2d(Array.from(vals, (v) => (v >= S.thr ? 1 : NaN)), nN, nE);
       traces.push({ type: "heatmap", x: E, y: N, z: heard, customdata: z, colorscale: [[0, HEARD_COLOR], [1, HEARD_COLOR]],
-        zmin: 0, zmax: 1, opacity: 0.55, showscale: false, hovertemplate: hover, name: "heard" });
+        zmin: 0, zmax: 1, opacity: 0.7 * S.opacity, showscale: false, hovertemplate: hover, name: "heard" });
       traces.push({ type: "contour", x: E, y: N, z, showscale: false, hoverinfo: "skip",
         contours: { coloring: "none", start: S.thr, end: S.thr, size: 1 }, line: { color: "#000", width: 2 }, name: "heard edge" });
     } else {
-      traces.push({ type: "heatmap", x: E, y: N, z, customdata: z, colorscale: scale(), zmin: lo, zmax: hi, opacity: 0.78,
+      traces.push({ type: "heatmap", x: E, y: N, z, customdata: z, colorscale: scale(), zmin: lo, zmax: hi, opacity: S.opacity,
         hovertemplate: hover, name: "power",
         colorbar: { title: { text: unit(), side: "right" }, thickness: 14, len: 0.9 } });
     }
@@ -357,13 +386,21 @@ if (typeof document !== "undefined") (function () {
       margin: { l: 70, r: 10, t: 52, b: pulsesShown().length ? 120 : 50 },
       xaxis: { title: { text: AX_E }, range: [E[0] - dE / 2, E[nE - 1] + dE / 2], constrain: "domain" },
       yaxis: { title: { text: AX_N }, range: [N[0] - dN / 2, N[nN - 1] + dN / 2], scaleanchor: "x", scaleratio: 1, constrain: "domain" },
-      shapes, newshape: { line: { color: "#d00", width: 3 } }, dragmode: S.dragmode || "zoom", uirevision: "map", showlegend: false,
+      shapes, images: backgroundImages(), plot_bgcolor: "#fff",
+      newshape: { line: { color: "#d00", width: 3 } }, dragmode: S.dragmode || "zoom", uirevision: "map", showlegend: false,
     }, { ...PLOT_CONFIG, modeBarButtonsToAdd: ["drawline", "eraseshape"] });
     $("cross-out").textContent = `Slices through ${E[S.cross.e].toFixed(0)} m east, ${N[S.cross.n].toFixed(0)} m north.`;
   }
 
+  function levelText(k) {
+    // A stored level in words; for an altitude level, with its height above the reference.
+    if (!ALT) return `${LV[k]} m above the ground below the drone`;
+    return `${LV[k].toFixed(1)} m above sea level (${(LV[k] - REF).toFixed(0)} m above ${REF_WORDS})`;
+  }
+
   function heightText() {
-    if (S.ref === "agl") return `${HAGL[S.hIdx]} m above the ground below the drone`;
+    if (S.ref === NATIVE) return levelText(S.hIdx);
+    if (S.ref === "agl") return `${S.hVal.agl} m above the ground below the drone`;
     if (S.ref === "amsl") return `${S.hVal.amsl} m above sea level`;
     return `${S.hVal.tag} m above tag ${D.tags[S.refTag].id} (${(tagAmsl(S.refTag) + S.hVal.tag).toFixed(0)} m above sea level)`;
   }
@@ -379,7 +416,7 @@ if (typeof document !== "undefined") (function () {
   // ---- 3D ----
   let threeKey = null;
   function draw3d() {
-    const key = JSON.stringify([S.field, S.tag, S.iso, S.exag, S.thrOn, S.thr, S.prange, S.dmax, S.pulsesOn, S.pulseFlight, S.pulseTag, S.pulseColor]);
+    const key = JSON.stringify([S.field, S.tag, S.iso, S.exag, S.thrOn, S.thr, S.prange, S.dmax, S.pulsesOn, S.pulseFlight, S.pulseTag, S.pulseColor, S.bg]);
     if (key === threeKey) return;
     threeKey = key;
     $("three-status").textContent = "computing...";
@@ -391,7 +428,8 @@ if (typeof document !== "undefined") (function () {
       for (let e = 0; e < nE; e += stride) jj.push(e);
       const fs = filesNeeded(), ts = tagsNeeded();
       const allG = files[0].ground.filter(Number.isFinite);
-      const z0 = Math.min(...allG) + HAGL[0], z1 = Math.max(...allG) + HAGL[nH - 1];
+      const z0 = ALT ? Math.max(LV[0], Math.min(...allG)) : Math.min(...allG) + LV[0];
+      const z1 = ALT ? LV[nH - 1] : Math.max(...allG) + LV[nH - 1];
       const nz = 48, zs = Array.from({ length: nz }, (_, k) => z0 + (z1 - z0) * k / (nz - 1));
       const npts = ii.length * jj.length * nz;
       const per = fs.map((f) => ts.map((t) => {
@@ -399,7 +437,7 @@ if (typeof document !== "undefined") (function () {
         let q = 0;
         for (const e of jj) for (const n of ii) {
           const g = G(f, n, e);
-          for (let k = 0; k < nH; k++) { zl[k] = g + HAGL[k]; vl[k] = P(f, t, k, n, e); }
+          for (let k = 0; k < nH; k++) { zl[k] = levelAmsl(g, k); vl[k] = P(f, t, k, n, e); }
           for (let k = 0; k < nz; k++) out[q++] = columnInterp(zl, vl, zs[k]);
         }
         return out;
@@ -421,12 +459,13 @@ if (typeof document !== "undefined") (function () {
         for (let k = 1; k < sc.length; k++) if (u <= sc[k][0]) return sc[k][1];
         return sc[sc.length - 1][1];
       };
-      const traces = [{
+      const drape = drapeTrace();
+      const traces = drape ? [drape] : [{
         type: "surface", x: jj.map((e) => E[e]), y: ii.map((n) => N[n]),
         z: ii.map((n) => jj.map((e) => { const g = G(0, n, e); return Number.isFinite(g) ? g : null; })),
         surfacecolor: ii.map((n) => jj.map((e) => relief[n * nE + e])), colorscale: "Greys", reversescale: true,
         showscale: false, name: "ground", hovertemplate: "ground %{z:.1f} m above sea level<extra></extra>",
-        lighting: { ambient: 0.8, diffuse: 0.4 },
+        lighting: { ambient: 0.8, diffuse: 0.4 }, opacity: S.bg === "none" ? 0.25 : 1,
       }];
       S.iso.forEach((s, k) => {
         if (!s.on || !Number.isFinite(s.level)) return;
@@ -455,9 +494,41 @@ if (typeof document !== "undefined") (function () {
       }, PLOT_CONFIG);
       $("three-status").textContent = `${npts.toLocaleString()} points, ${((performance.now() - t0) / 1000).toFixed(1)} s`;
     }, 20);
+    const band = ALT ? `${LV[0].toFixed(1)} to ${LV[nH - 1].toFixed(1)} m above sea level, blank below 1 m above the ground`
+      : `${LV[0]} to ${LV[nH - 1]} m above the ground`;
+    const l = bgLayer();
     $("three-note").textContent = `Heights above sea level, vertical scale exaggerated ${S.exag} times. ` +
       `Surfaces are computed on a regular grid of heights above sea level, interpolated within each column's computed band ` +
-      `(${HAGL[0]} to ${HAGL[nH - 1]} m above the ground), and closed off where they reach its edges: nothing is extrapolated.`;
+      `(${band}), and closed off where they reach its edges: nothing is extrapolated.` +
+      (l && BG.drape ? ` The ground shows the ${l.label} on a mesh with vertices ${BG.drape.resolution_m} m apart.` : "");
+  }
+
+  // The background draped on the ground: a mesh with one color per vertex (Plotly's surfaces take
+  // colors per vertex, not a texture), built once per background and kept.
+  const drapeCache = {};
+  function drapeTrace() {
+    const l = bgLayer(), dr = BG.drape;
+    if (!l || !dr || !dr.colors[l.name]) return null;
+    if (drapeCache[l.name]) return drapeCache[l.name];
+    if (!dr._ground) dr._ground = decodeF32(dr.ground);
+    const ne = dr.east_m.length, nn = dr.north_m.length, g = dr._ground;
+    const bin = atob(dr.colors[l.name]);
+    const x = new Float32Array(ne * nn), y = new Float32Array(ne * nn), z = new Float32Array(ne * nn), vc = new Array(ne * nn);
+    for (let i = 0; i < nn; i++) for (let j = 0; j < ne; j++) {
+      const q = i * ne + j;
+      x[q] = dr.east_m[j]; y[q] = dr.north_m[i]; z[q] = Number.isFinite(g[q]) ? g[q] : NaN;
+      vc[q] = `rgb(${bin.charCodeAt(3 * q)},${bin.charCodeAt(3 * q + 1)},${bin.charCodeAt(3 * q + 2)})`;
+    }
+    const I = [], J = [], K = [];
+    for (let i = 0; i < nn - 1; i++) for (let j = 0; j < ne - 1; j++) {
+      const a = i * ne + j, b = a + 1, c = a + ne, d = c + 1;
+      if (!(Number.isFinite(z[a]) && Number.isFinite(z[b]) && Number.isFinite(z[c]) && Number.isFinite(z[d]))) continue;
+      I.push(a, b); J.push(b, d); K.push(c, c);
+    }
+    drapeCache[l.name] = { type: "mesh3d", x, y, z, i: I, j: J, k: K, vertexcolor: vc, name: "ground: " + l.label,
+      flatshading: false, lighting: { ambient: 1.0, diffuse: 0.0, specular: 0.0, roughness: 1.0, fresnel: 0.0 },
+      hovertemplate: "ground %{z:.1f} m above sea level<extra></extra>", showlegend: false };
+    return drapeCache[l.name];
   }
 
   // ---- cross-sections ----
@@ -469,7 +540,10 @@ if (typeof document !== "undefined") (function () {
       sec._comps = {};
       for (const [k, b] of Object.entries(sec.components)) sec._comps[k] = decodeF32(b);
     }
-    const A = sec.along_m, nA = A.length, Hs = sec.height_agl_m;
+    const A = sec.along_m, nA = A.length, Hs = sec.levels_m;
+    const sALT = sec.levels.kind === "altitude_amsl";
+    const hWords = (h) => (sALT ? `${h.toFixed(1)} m above sea level` : `${h} m above ground`);
+    const pathAt = (g, h) => (sALT ? h : g + h);  // the drone antenna's height above sea level
     const row = (arr, k) => Array.from(arr.subarray(k * nA, (k + 1) * nA), (v) => (Number.isFinite(v) ? v : null));
     const panels = [{ key: "power", title: "received power at the receiver input", axis_title: "dBm", w: 3 }];
     const compInfo = {
@@ -502,14 +576,14 @@ if (typeof document !== "undefined") (function () {
     const traces = [];
     const color = (k) => OKABE_ITO[k % OKABE_ITO.length];
     Hs.forEach((h, k) => {
-      traces.push({ type: "scatter", mode: "lines", x: A, y: row(sec._power, k), yaxis: panels[0].axis, name: `${h} m above ground`,
+      traces.push({ type: "scatter", mode: "lines", x: A, y: row(sec._power, k), yaxis: panels[0].axis, name: hWords(h),
         legendgroup: "h" + k, line: { color: color(k), width: 2, dash: k >= 8 ? "dot" : "solid" },
-        hovertemplate: `${h} m above ground, %{x:.0f} m: %{y:.1f} dBm<extra></extra>` });
+        hovertemplate: `${hWords(h)}, %{x:.0f} m: %{y:.1f} dBm<extra></extra>` });
       for (const c of wanted) {
         const p = panels.find((pp) => pp.key === compInfo[c][0]);
         traces.push({ type: "scatter", mode: "lines", x: A, y: row(sec._comps[c], k), yaxis: p.axis, legendgroup: "h" + k,
           showlegend: false, line: { color: color(k), width: 1.5, dash: compInfo[c][2] },
-          hovertemplate: `${compInfo[c][1]}, ${h} m above ground, %{x:.0f} m: %{y:.2f}<extra></extra>` });
+          hovertemplate: `${compInfo[c][1]}, ${hWords(h)}, %{x:.0f} m: %{y:.2f}<extra></extra>` });
       }
     });
     const tp = panels[panels.length - 1].axis;
@@ -519,12 +593,12 @@ if (typeof document !== "undefined") (function () {
     traces.push({ type: "scatter", mode: "lines", x: A, y: top_, yaxis: tp, fill: "tonexty", fillcolor: CLUTTER_COLOR,
       line: { color: "rgba(27,120,55,0.9)", width: 1 }, name: "clutter (trees, buildings)", hovertemplate: "ground plus clutter %{y:.1f} m<extra></extra>" });
     const hk = Math.max(0, Hs.indexOf(S.los.h));
-    traces.push({ type: "scatter", mode: "lines", x: A, y: gnd.map((g) => g + Hs[hk]), yaxis: tp,
-      line: { color: color(hk), width: 1.5, dash: "dot" }, name: `drone path at ${Hs[hk]} m above ground`, hoverinfo: "skip" });
+    traces.push({ type: "scatter", mode: "lines", x: A, y: gnd.map((g) => pathAt(g, Hs[hk])), yaxis: tp,
+      line: { color: color(hk), width: 1.5, dash: "dot" }, name: `drone path at ${hWords(Hs[hk])}`, hoverinfo: "skip" });
     // Straight line from the tag to the drone at the chosen point.
     const d = Math.min(A[nA - 1], Math.max(A[0], S.los.d));
     const gAt = (x) => { const l = locate(A, x); return l ? gnd[l[0]] + l[1] * ((gnd[l[0] + 1] ?? gnd[l[0]]) - gnd[l[0]]) : NaN; };
-    const ta = sec.tag_along_m, tz = gAt(ta) + sec.tag_height_agl_m, dz = gAt(d) + Hs[hk];
+    const ta = sec.tag_along_m, tz = gAt(ta) + sec.tag_height_agl_m, dz = pathAt(gAt(d), Hs[hk]);
     let blocked = null;
     for (let i = 0; i < nA; i++) {
       const lo = Math.min(ta, d), hi = Math.max(ta, d);
@@ -536,7 +610,7 @@ if (typeof document !== "undefined") (function () {
       line: { color: "#d00", width: 2 }, marker: { size: [9, 7], symbol: ["star", "circle"], color: "#d00" }, hoverinfo: "skip" });
     layout.annotations.push({ xref: "x", yref: tp, x: d, y: dz, xanchor: d > (A[0] + A[nA - 1]) / 2 ? "right" : "left", text: blocked ? `blocked by ${blocked.what} at ${blocked.x.toFixed(0)} m` : "clear line of sight",
       showarrow: true, arrowhead: 0, ax: 0, ay: -26, font: { size: 11, color: "#d00" }, bgcolor: "rgba(255,255,255,0.8)" });
-    const gmn = Math.min(...gnd), gmx = Math.max(...top_, ...gnd.map((g) => g + Hs[Hs.length - 1]));
+    const gmn = Math.min(...gnd), gmx = Math.max(...top_, ...gnd.map((g) => pathAt(g, Hs[Hs.length - 1])));
     layout["yaxis" + tp.slice(1)].range = [gmn - 0.1 * (gmx - gmn), gmx + 0.05 * (gmx - gmn)];
     const gd = $("section-plot");
     Plotly.react(gd, traces, layout, PLOT_CONFIG);
@@ -550,7 +624,7 @@ if (typeof document !== "undefined") (function () {
         const cur = D.sections[S.section];
         const k = p.data.legendgroup ? +p.data.legendgroup.slice(1) : -1;
         S.los.d = p.x;
-        if (k >= 0) { S.los.h = cur.height_agl_m[k]; $("los-h").value = String(S.los.h); }
+        if (k >= 0) { S.los.h = cur.levels_m[k]; $("los-h").value = String(S.los.h); }
         $("los-d").value = Math.round(p.x);
         drawSection();
       });
@@ -581,6 +655,15 @@ if (typeof document !== "undefined") (function () {
       add("pre", f.attrs.site_yaml || "(none)");
     }
     if (D.pulses) { add("h2", "Measured pulses"); add("p", D.pulses.summary); }
+    if (BG.layers.length || BG.notes.length) {
+      add("h2", "Backgrounds");
+      for (const l of BG.layers) {
+        add("p", `${l.label}: ${l.images.length} picture(s), ${l.images[0].px} pixels a side.` +
+          (l.attribution ? ` ${l.attribution}. License: ${l.license}.` : "") + (l.notes.length ? " " + l.notes.join(" ") : ""));
+      }
+      if (BG.drape) add("p", `In the 3D view the background colors a mesh with vertices ${BG.drape.resolution_m} m apart.`);
+      for (const n of BG.notes) add("p", n);
+    }
     add("h2", "How this page was made");
     add("p", D.page_notes);
   }
@@ -605,19 +688,55 @@ if (typeof document !== "undefined") (function () {
     const rsel = $("reftag");
     D.tags.forEach((t, i) => rsel.add(new Option(t.id, String(i))));
     const slider = $("height");
+    // The height reference choices: the file's own levels first, marked "as computed".
+    const rsel0 = $("ref");
+    rsel0.textContent = "";
+    const refWords = { agl: "above the ground below the drone", tag: "above the tag", amsl: "above sea level" };
+    for (const r of [NATIVE, ...["agl", "tag", "amsl"].filter((r) => r !== NATIVE)]) {
+      rsel0.add(new Option(refWords[r] + (r === NATIVE ? " (as computed)" : ""), r));
+    }
+    rsel0.value = S.ref;
+    const levelList = $("level-list");
     function syncHeight() {
-      if (S.ref === "agl") { slider.min = 0; slider.max = nH - 1; slider.step = 1; slider.value = S.hIdx; }
+      if (S.ref === NATIVE) { slider.min = 0; slider.max = nH - 1; slider.step = 1; slider.value = S.hIdx; }
       else {
-        const lo = S.ref === "amsl" ? Math.floor(gmin + HAGL[0]) : Math.floor(gmin + HAGL[0] - tagAmsl(S.refTag));
-        const hi = S.ref === "amsl" ? Math.ceil(gmax + HAGL[nH - 1]) : Math.ceil(gmax + HAGL[nH - 1] - tagAmsl(S.refTag));
+        let lo, hi;
+        if (S.ref === "amsl") { lo = Math.floor(ZLO); hi = Math.ceil(ZHI); }
+        else if (S.ref === "tag") { lo = Math.floor(ZLO - tagAmsl(S.refTag)); hi = Math.ceil(ZHI - tagAmsl(S.refTag)); }
+        else { lo = Math.max(1, Math.floor(ZLO - gmax)); hi = Math.max(lo + 1, Math.ceil(ZHI - gmin)); }
         slider.min = lo; slider.max = hi; slider.step = 1;
         S.hVal[S.ref] = Math.min(hi, Math.max(lo, S.hVal[S.ref])); slider.value = S.hVal[S.ref];
       }
       $("height-out").textContent = heightText();
       $("reftag-row").hidden = S.ref !== "tag";
-      $("height-note").textContent = S.ref === "agl" ? "The heights the volume was computed at."
-        : "Interpolated within each column's computed band; blank where the height falls outside it.";
+      $("height-note").textContent = S.ref === NATIVE ? `The ${ALT ? "altitudes" : "heights"} the volume was computed at.`
+        : "Interpolated within each column's computed levels; blank where the height falls outside them.";
+      levelList.textContent = "";
+      if (ALT && S.ref === NATIVE) {
+        LV.forEach((v, k) => {
+          const li = document.createElement("li");
+          li.textContent = `${v.toFixed(1)} m (${(v - REF).toFixed(0)} m above ${REF_WORDS})`;
+          if (k === S.hIdx) li.className = "current";
+          li.onclick = () => { S.hIdx = k; redraw(); };
+          levelList.appendChild(li);
+        });
+        levelList.hidden = false;
+      } else levelList.hidden = true;
     }
+    // Backgrounds: every embedded one, the relief from the volume's own ground, and none.
+    const bsel = $("bg");
+    for (const l of BG.layers) bsel.add(new Option(l.label, l.name));
+    bsel.add(new Option("relief from the volume's ground heights", "relief"));
+    bsel.add(new Option("none", "none"));
+    bsel.value = S.bg;
+    const syncBackground = () => {
+      const l = bgLayer();
+      const att = $("attribution");
+      att.textContent = l && l.attribution ? `Background: ${l.attribution}` : "";
+      att.hidden = !(l && l.attribution);
+      $("bg-note").textContent = l ? l.notes.join(" ") : (S.bg === "relief" ? "Shaded from the volume's ground heights, at its grid spacing." : "");
+      $("opacity-out").textContent = `${Math.round(S.opacity * 100)}%`;
+    };
     const syncRanges = () => {
       $("range-power").hidden = isDiff(); $("range-diff").hidden = !isDiff();
       $("thr-section").style.opacity = isDiff() ? 0.45 : 1; $("thr-on").disabled = isDiff();
@@ -625,7 +744,10 @@ if (typeof document !== "undefined") (function () {
     };
     $("cmin").value = S.prange[0]; $("cmax").value = S.prange[1]; $("dmax").value = S.dmax; $("thr").value = S.thr;
     S.iso.forEach((s, k) => { $("iso" + k).value = s.level; $(`iso${k}-on`).checked = s.on; });
-    const redraw = () => { syncHeight(); syncRanges(); drawMap(); drawSlices(); if (S.tab === "three") draw3d(); };
+    const redraw = () => { syncHeight(); syncRanges(); syncBackground(); drawMap(); drawSlices(); if (S.tab === "three") draw3d(); };
+    bsel.onchange = () => { S.bg = bsel.value; redraw(); };
+    $("opacity").value = Math.round(S.opacity * 100);
+    $("opacity").oninput = () => { S.opacity = +$("opacity").value / 100; syncBackground(); drawMap(); };
     fsel.onchange = () => {
       S.field = fsel.value;
       if (isDiff()) S.iso.forEach((s, k) => { s.level = [-3, 3, 0][k]; $("iso" + k).value = s.level; });
@@ -635,7 +757,7 @@ if (typeof document !== "undefined") (function () {
     tsel.onchange = () => { S.tag = tsel.value === "max" ? "max" : +tsel.value; if (S.tag !== "max") { S.refTag = S.tag; rsel.value = String(S.tag); } redraw(); };
     $("ref").onchange = () => { S.ref = $("ref").value; redraw(); };
     rsel.onchange = () => { S.refTag = +rsel.value; redraw(); };
-    slider.oninput = () => { if (S.ref === "agl") S.hIdx = +slider.value; else S.hVal[S.ref] = +slider.value; redraw(); };
+    slider.oninput = () => { if (S.ref === NATIVE) S.hIdx = +slider.value; else S.hVal[S.ref] = +slider.value; redraw(); };
     const num = (id, f) => { $(id).onchange = () => { const v = parseFloat($(id).value); if (Number.isFinite(v)) { f(v); redraw(); } }; };
     num("cmin", (v) => (S.prange[0] = v)); num("cmax", (v) => (S.prange[1] = v)); num("dmax", (v) => (S.dmax = Math.abs(v) || 1));
     num("thr", (v) => (S.thr = v));
@@ -680,8 +802,9 @@ if (typeof document !== "undefined") (function () {
           box.appendChild(lab);
         }
         const hs = $("los-h"); hs.textContent = "";
-        sec.height_agl_m.forEach((h) => hs.add(new Option(`${h} m above ground`, String(h))));
-        S.los = { d: sec.along_m[sec.along_m.length - 1], h: sec.height_agl_m[0] };
+        const sALT = sec.levels.kind === "altitude_amsl";
+        sec.levels_m.forEach((h) => hs.add(new Option(sALT ? `${h.toFixed(1)} m above sea level` : `${h} m above ground`, String(h))));
+        S.los = { d: sec.along_m[sec.along_m.length - 1], h: sec.levels_m[0] };
         hs.value = String(S.los.h); $("los-d").value = Math.round(S.los.d);
       };
       setupSection();
@@ -702,7 +825,7 @@ if (typeof document !== "undefined") (function () {
     });
     $("draw-line").onclick = () => { S.dragmode = "drawline"; Plotly.relayout($("map"), { dragmode: "drawline" }); };
     $("clear-line").onclick = () => { S.line = null; S.dragmode = "zoom"; drawMap(); drawSlices(); };
-    syncHeight(); syncRanges();
+    syncHeight(); syncRanges(); syncBackground();
   }
 
   function hookMap() {

@@ -37,6 +37,16 @@ def _lat_lon(text: str) -> tuple[float, float]:
     return v[0], v[1]
 
 
+def _add_level_options(sp: argparse.ArgumentParser, where: str) -> None:
+    sp.add_argument("--heights-above", choices=volume_mod.HEIGHTS_ABOVE, default="ground",
+                    help="ground (default): --heights-m are above the ground below each point, following the terrain. "
+                    f"highest: they are altitudes above the highest ground {where}, the same altitude everywhere, "
+                    "as a flight at one altitude flies")
+    sp.add_argument("--reference-amsl-m", type=float, metavar="M",
+                    help="take --heights-m above this altitude above sea level (EGM2008) instead, for example a "
+                    "take-off point's ground; implies altitude levels")
+
+
 def run_folder(scenario_name: str) -> Path:
     stamp = provenance.utc_now().strftime("%Y%m%dT%H%M%SZ")
     return data_dir() / "runs" / scenario_name / stamp
@@ -63,6 +73,7 @@ def _parser(prog: str = "rf-prop") -> argparse.ArgumentParser:
     vo.add_argument("--heights-m", type=_floats, default=list(volume_mod.DEFAULT_HEIGHTS_AGL_M), help=heights_help)
     vo.add_argument("--extent-m", type=float, default=volume_mod.DEFAULT_EXTENT_M,
                     help=f"side of the square computed around each tag, meters (default {volume_mod.DEFAULT_EXTENT_M:g})")
+    _add_level_options(vo, "on the grid (over every tag's square)")
     vo.add_argument("--components", action="store_true",
                     help="also store the near and far losses, the blend weight and the antenna gain")
     vo.add_argument("--workers", type=int, default=volume_mod.default_workers(),
@@ -80,6 +91,7 @@ def _parser(prog: str = "rf-prop") -> argparse.ArgumentParser:
     se.add_argument("--spacing-m", type=float, default=volume_mod.DEFAULT_SECTION_SPACING_M,
                     help=f"point spacing, meters, at most {volume_mod.SECTION_MAX_SPACING_M:g} (default {volume_mod.DEFAULT_SECTION_SPACING_M:g})")
     se.add_argument("--heights-m", type=_floats, default=list(volume_mod.DEFAULT_HEIGHTS_AGL_M), help=heights_help)
+    _add_level_options(se, "on the line")
     se.add_argument("--components", action="store_true",
                     help="also store the near and far losses, the blend weight and the antenna gain")
     se.add_argument("--out", type=Path, help="write here instead of data_dir()/runs/<scenario>/<UTC time>/signal_section_<tag>.nc")
@@ -88,9 +100,17 @@ def _parser(prog: str = "rf-prop") -> argparse.ArgumentParser:
                         description="Write a GeoTIFF for each tag at each height (or the one asked for) and one KMZ "
                         "for Google Earth, from a signal volume file. Nothing is recomputed.")
     ex.add_argument("volume", type=Path, help="signal volume file (.nc)")
-    ex.add_argument("--height-m", type=float, help="only this height (one of the volume's heights)")
+    ex.add_argument("--height-m", type=float, help="only this level: one of the volume's heights above the ground, or for "
+                    "a volume on altitude levels one of its altitudes above sea level (or a height above its reference)")
     ex.add_argument("--out-dir", type=Path, help="default: an export folder beside the volume file")
     return p
+
+
+def _altitude_line(ds) -> str:
+    alts = ", ".join(f"{v:.1f}" for v in ds["altitude_amsl_m"].values)
+    ref = "highest ground" if ds.attrs["height_reference"] == "highest_ground" else "given reference"
+    return (f"altitude levels {alts} m above sea level ({ref} {ds.attrs['reference_amsl_m']:.1f} m); "
+            f"{ds.attrs['points_below_ground_clearance']} points less than 1 m above the ground left NaN")
 
 
 def main(argv: list[str] | None = None, *, prog: str = "rf-prop", scenario_loader=None) -> int:
@@ -110,7 +130,8 @@ def main(argv: list[str] | None = None, *, prog: str = "rf-prop", scenario_loade
         sc = load(args.scenario)
         t0 = time.perf_counter()
         ds = volume_mod.compute_volume(sc, spacing_m=args.spacing_m, heights_agl_m=args.heights_m, extent_m=args.extent_m,
-                                       components=args.components, workers=args.workers)
+                                       components=args.components, workers=args.workers,
+                                       heights_above=args.heights_above, reference_amsl_m=args.reference_amsl_m)
         dt = time.perf_counter() - t0
         out = args.out or run_folder(sc.name) / "signal_volume.nc"
         signal_files.write(ds, out)
@@ -118,6 +139,8 @@ def main(argv: list[str] | None = None, *, prog: str = "rf-prop", scenario_loade
         print(f"wrote {out}")
         print(f"{n} link evaluations in {dt:.1f} s with {args.workers} process(es) "
               f"({1e3 * dt / max(n, 1):.2f} ms each, wall clock); {ds.attrs['points_not_evaluated']} not evaluated (NaN)")
+        if "reference_amsl_m" in ds.attrs:
+            print(_altitude_line(ds))
         return 0
 
     if args.command == "section":
@@ -127,12 +150,15 @@ def main(argv: list[str] | None = None, *, prog: str = "rf-prop", scenario_loade
             print(f"{prog} section: give either --to LAT,LON or both --azimuth-deg and --length-m", file=sys.stderr)
             return 2
         ds = volume_mod.compute_section(sc, tag, to_lat_lon=args.to, azimuth_deg=args.azimuth_deg, length_m=args.length_m,
-                                        spacing_m=args.spacing_m, heights_agl_m=args.heights_m, components=args.components)
+                                        spacing_m=args.spacing_m, heights_agl_m=args.heights_m, components=args.components,
+                                        heights_above=args.heights_above, reference_amsl_m=args.reference_amsl_m)
         out = args.out or run_folder(sc.name) / f"signal_section_{tag}.nc"
         signal_files.write(ds, out)
         print(f"wrote {out}")
         print(f"{ds.sizes['along']} points over {ds.attrs['length_m']:.0f} m at azimuth {ds.attrs['azimuth_deg']:.1f} deg; "
               f"{ds.attrs['points_not_evaluated']} not evaluated (NaN)")
+        if "reference_amsl_m" in ds.attrs:
+            print(_altitude_line(ds))
         return 0
 
     if args.command == "export":

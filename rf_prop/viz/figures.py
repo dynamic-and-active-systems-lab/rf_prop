@@ -44,9 +44,9 @@ def _synthetic_mark(fig: Figure, ds: xr.Dataset) -> None:
 
 def overhead_figure(ds: xr.Dataset, height_agl_m: float | None = None, tag="strongest") -> Figure:
     """Power at one stored height above the ground, over shaded relief, tags marked."""
-    h = np.asarray(ds["height_agl_m"].values, float)
+    h = core.level_values(ds)  # heights above ground, or altitudes for a file on altitude levels
     height_agl_m = float(h[0] if height_agl_m is None else h[np.argmin(np.abs(h - height_agl_m))])
-    p = core.overhead_slice(ds, "agl", height_agl_m, tag=tag)
+    p = core.overhead_slice(ds, core.native_reference(ds), height_agl_m, tag=tag)
     e, n = np.asarray(ds["east_m"].values, float), np.asarray(ds["north_m"].values, float)
     relief = core.hillshade(ds["ground_amsl_m"].values, e, n)
     lo, hi = core.power_range_dbm(ds["received_power_dbm"].values)
@@ -66,7 +66,8 @@ def overhead_figure(ds: xr.Dataset, height_agl_m: float | None = None, tag="stro
     ax.set_xlabel("east of the site reference point (m)")
     ax.set_ylabel("north of the site reference point (m)")
     ax.set_aspect("equal")
-    ax.set_title(f"{_tag_label(ds, tag)}, {height_agl_m:g} m above the ground below the drone", fontsize=10)
+    where = ("m above sea level" if core.is_altitude(ds) else "m above the ground below the drone")
+    ax.set_title(f"{_tag_label(ds, tag)}, {height_agl_m:g} {where}", fontsize=10)
     fig.colorbar(im, ax=ax, label=POWER_LABEL, shrink=0.85)
     _synthetic_mark(fig, ds)
     return fig
@@ -106,26 +107,29 @@ def section_figure(sec: xr.Dataset) -> Figure:
     """Power against distance for each height, over the terrain profile with its clutter and the
     straight line from the start of the line to the drone at its far end, lowest and highest height."""
     along = np.asarray(sec["along_m"].values, float)
-    hs = np.asarray(sec["height_agl_m"].values, float)
+    hs = core.level_values(sec)
+    alt = core.is_altitude(sec)
     p = np.asarray(sec["received_power_dbm"].values, float)
     ground = np.asarray(sec["ground_amsl_m"].values, float)
+    path = (lambda k: np.full(ground.shape, hs[k])) if alt else (lambda k: ground + hs[k])  # the drone's level along the line
     clutter = ground + np.asarray(sec["clutter_height_m"].values, float)
     fig = Figure(figsize=(7.5, 6.0))
     ax1, ax2 = fig.subplots(2, 1, sharex=True, gridspec_kw={"height_ratios": [3, 2]})
     for k, h in enumerate(hs):
         ax1.plot(along, p[k], color=OKABE_ITO[k % 8], ls="-" if k < 8 else ":", lw=1.6, label=f"{h:g} m")
     ax1.set_ylabel(POWER_LABEL)
-    ax1.legend(title="drone height above ground", fontsize=8, title_fontsize=8, ncol=2)
+    ax1.legend(title="drone altitude above sea level" if alt else "drone height above ground", fontsize=8, title_fontsize=8, ncol=2)
     ax1.grid(alpha=0.3)
     ax1.set_title(f"Cross-section, tag {sec.attrs.get('tag_id', '')}", fontsize=10)
-    base = np.nanmin(ground) - 0.1 * (np.nanmax(ground + hs[-1]) - np.nanmin(ground))
+    top = float(np.nanmax(path(hs.size - 1)))
+    base = np.nanmin(ground) - 0.1 * (top - np.nanmin(ground))
     ax2.fill_between(along, base, ground, color=GROUND_COLOR, edgecolor="#3b2a14", lw=0.8, label="ground")
     ax2.fill_between(along, ground, clutter, color=CLUTTER_COLOR, lw=0, label="clutter (trees, buildings)")
     for k in sorted({0, hs.size - 1}):
-        ax2.plot(along, ground + hs[k], ls=":", color=OKABE_ITO[k % 8], lw=1)
-        ax2.plot([along[0], along[-1]], [ground[0], ground[-1] + hs[k]], color="#d00000", lw=1.2,
+        ax2.plot(along, path(k), ls=":", color=OKABE_ITO[k % 8], lw=1)
+        ax2.plot([along[0], along[-1]], [ground[0], path(k)[-1]], color="#d00000", lw=1.2,
                  label="straight line, start to drone" if k == 0 else None)
-    ax2.set_ylim(base, np.nanmax(ground + hs[-1]) * 1.0 + 0.05 * (np.nanmax(ground + hs[-1]) - base))
+    ax2.set_ylim(base, top + 0.05 * (top - base))
     ax2.set_xlim(along[0], along[-1])
     ax2.set_xlabel("distance along the section from its start (m)")
     ax2.set_ylabel("height above sea level (m)")

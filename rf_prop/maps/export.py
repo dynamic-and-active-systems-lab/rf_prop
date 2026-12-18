@@ -1,6 +1,6 @@
 """GeoTIFF and KMZ slices of a signal volume file. Read from the file only, never recomputed.
 
-GeoTIFF: one file per tag and height, on the volume's own grid (no resampling), float32 dBm. The
+GeoTIFF: one file per tag and level, on the volume's own grid (no resampling), float32 dBm. The
 map projection is the ellipsoidal orthographic projection centered on the site's reference point,
 whose x and y are the volume's east_m and north_m (volume.orthographic_proj4). QGIS and GDAL read
 it as is. NaN is nodata. -inf (an exact null of the ideal antenna pattern, docs/INTERFACES.md
@@ -134,13 +134,37 @@ def color_range(values: np.ndarray) -> tuple[float, float, float]:
 
 
 def _heights(ds: xr.Dataset, height_m: float | None) -> list[int]:
-    hs = ds["height_agl_m"].values
+    """Indices of the levels to export: all, or the one height_m names.
+
+    For altitude levels height_m may be an altitude above sea level or, failing that, a height above
+    the file's reference.
+    """
+    hs = ds[signal_files.level_coord(ds)].values
     if height_m is None:
         return list(range(hs.size))
-    k = int(np.argmin(np.abs(hs - height_m)))
-    if abs(hs[k] - height_m) > 1e-6:
+    choices = [(hs, 1e-6)]
+    if signal_files.level_kind(ds) == "altitude_amsl":
+        # Altitudes are named to 0.1 m (level_name), so match them to half of that.
+        choices = [(hs, 0.05), (hs - float(ds.attrs["reference_amsl_m"]), 1e-6)]
+    for c, tol in choices:
+        k = int(np.argmin(np.abs(c - height_m)))
+        if abs(c[k] - height_m) <= tol:
+            return [k]
+    if len(choices) == 1:
         raise ValueError(f"height_m: {height_m} m is not in the volume; it has {list(map(float, hs))}")
-    return [k]
+    raise ValueError(f"height_m: {height_m} m is not in the volume; its altitudes are {[round(float(v), 1) for v in hs]} m "
+                     f"above sea level, {[round(float(v), 3) for v in choices[1][0]]} m above its reference")
+
+
+def level_name(ds: xr.Dataset, k: int) -> tuple[str, str]:
+    """(file name part, words) for level k: ("60m_agl", "60 m above ground") or
+    ("229.9m_amsl", "229.9 m above sea level (60 m above the highest ground)"), altitudes to 0.1 m."""
+    v = float(ds[signal_files.level_coord(ds)].values[k])
+    if signal_files.level_kind(ds) == "height_agl":
+        return f"{v:g}m_agl", f"{v:g} m above ground"
+    h = v - float(ds.attrs["reference_amsl_m"])
+    ref = "the highest ground" if ds.attrs.get("height_reference") == "highest_ground" else "the reference"
+    return f"{v:.1f}m_amsl", f"{v:.1f} m above sea level ({h:g} m above {ref})"
 
 
 def _grid_transform(ds: xr.Dataset):
@@ -167,26 +191,32 @@ def write_geotiffs(ds: xr.Dataset, out_dir: Path, height_m: float | None = None,
     crs = _crs(ds)
     paths = []
     p = ds["received_power_dbm"].values
+    altitude = signal_files.level_kind(ds) == "altitude_amsl"
     for t, tag_id in enumerate(ds["tag_id"].values):
         for k in _heights(ds, height_m):
-            h = float(ds["height_agl_m"].values[k])
+            h = float(ds[signal_files.level_coord(ds)].values[k])
+            part, words = level_name(ds, k)
             slice_ = p[t, k][::-1].astype(np.float32)  # north up
             n_null = int(np.isneginf(slice_).sum())
             slice_[~np.isfinite(slice_)] = np.nan
-            path = out_dir / f"{_slug(str(tag_id))}_{h:g}m_agl.tif"
+            path = out_dir / f"{_slug(str(tag_id))}_{part}.tif"
+            level_tags = ({"altitude_amsl_m": f"{h!r}", "reference_amsl_m": f"{float(ds.attrs['reference_amsl_m'])!r}",
+                           "height_reference": str(ds.attrs.get("height_reference", "")),
+                           "height_above_reference_m": f"{h - float(ds.attrs['reference_amsl_m']):g}"}
+                          if altitude else {"height_agl_m": f"{h:g}"})
             with rasterio.open(path, "w", driver="GTiff", width=slice_.shape[1], height=slice_.shape[0], count=1,
                                dtype="float32", crs=crs, transform=transform, nodata=float("nan"),
                                compress="deflate") as dst:
                 dst.write(slice_, 1)
                 dst.update_tags(
                     units="dBm", quantity="median received power at the receiver input", tag_id=str(tag_id),
-                    height_agl_m=f"{h:g}", height_note=ds.attrs.get("height_note", ""),
+                    **level_tags, height_note=ds.attrs.get("height_note", ""),
                     source_volume=source_name, scenario_name=str(ds.attrs.get("scenario_name", "")),
                     code_version=str(ds.attrs.get("code_version", "")), created_utc=str(ds.attrs.get("created_utc", "")),
                     attitude=str(ds.attrs.get("attitude", "")),
                     pattern_nulls_written_as_nodata=str(n_null),
                 )
-                dst.set_band_description(1, f"received_power_dbm, tag {tag_id}, {h:g} m above ground")
+                dst.set_band_description(1, f"received_power_dbm, tag {tag_id}, {words}")
             paths.append(path)
     return paths
 
@@ -227,7 +257,10 @@ def write_kmz(ds: xr.Dataset, path: Path, height_m: float | None = None) -> Path
         "<description>" + escape(
             f"Median received power at the receiver input, dBm, from rf_prop ({ds.attrs.get('code_version', '')}), "
             f"created {ds.attrs.get('created_utc', '')}. Drone {ds.attrs.get('attitude', 'level, heading north')}. "
-            "Heights are the drone antenna's height above the ground below it. Colors run from "
+            + ("Heights are the drone antenna's height above the ground below it. " if signal_files.level_kind(ds) == "height_agl"
+               else "Levels are the drone antenna's altitude above mean sea level (EGM2008), the same everywhere; blank "
+               "where a level is less than 1 m above the ground. ")
+            + "Colors run from "
             f"{lo:.0f} dBm (dark purple) to {hi:.0f} dBm (yellow); lower values are dark purple too; blank cells "
             "were not computed, have no elevation data, or fall in the antenna's null.") + "</description>",
         '<Style id="radio"><ListStyle><listItemType>radioFolder</listItemType></ListStyle></Style>',
@@ -246,12 +279,13 @@ def write_kmz(ds: xr.Dataset, path: Path, height_m: float | None = None) -> Path
     for t, tag_id in enumerate(ds["tag_id"].values):
         kml.append(f'<Folder><name>{escape(str(tag_id))}: received power</name><styleUrl>#radio</styleUrl>')
         for n, k in enumerate(ks):
-            h = float(ds["height_agl_m"].values[k])
+            part, words = level_name(ds, k)
             img, (w, s, e, nn) = _to_lonlat(p[t, k][::-1], ds)
-            fname = f"{_slug(str(tag_id))}_{h:g}m.png"
+            # Height above ground keeps its old image name; an altitude level is named with "amsl".
+            fname = f"{_slug(str(tag_id))}_{part.removesuffix('_agl')}.png"
             files[fname] = png_bytes(colorize(img, lo, hi))
             kml.append(
-                f"<GroundOverlay><name>{h:g} m above ground</name><visibility>{1 if n == 0 else 0}</visibility>"
+                f"<GroundOverlay><name>{escape(words)}</name><visibility>{1 if n == 0 else 0}</visibility>"
                 f"<color>c0ffffff</color><Icon><href>{fname}</href></Icon>"
                 f"<LatLonBox><north>{nn!r}</north><south>{s!r}</south><east>{e!r}</east><west>{w!r}</west></LatLonBox>"
                 "</GroundOverlay>"

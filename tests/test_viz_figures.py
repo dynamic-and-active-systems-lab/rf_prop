@@ -22,3 +22,11 @@ def test_figures_for_one_tag_and_height(tmp_path):
     sf.write(sf.synthetic_volume(n_east=21, n_north=21), tmp_path / "v.nc")
     assert cli.main(["figures", str(tmp_path / "v.nc"), "--out", str(tmp_path), "--tag", "tag-b", "--height-agl-m", "60"]) == 0
     assert (tmp_path / "v_overhead.pdf").exists()
+
+
+def test_figures_for_altitude_files(tmp_path):
+    sf.write(sf.synthetic_volume(n_east=21, n_north=21, levels="altitude_amsl"), tmp_path / "va.nc")
+    sf.write(sf.synthetic_section(levels="altitude_amsl"), tmp_path / "sa.nc")
+    assert cli.main(["figures", str(tmp_path / "va.nc"), str(tmp_path / "sa.nc"), "--out", str(tmp_path / "f")]) == 0
+    for name in ("va_overhead.png", "va_vertical_east.png", "sa_section.pdf"):
+        assert (tmp_path / "f" / name).stat().st_size > 5000, name

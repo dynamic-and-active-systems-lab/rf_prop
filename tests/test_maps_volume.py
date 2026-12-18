@@ -353,3 +353,145 @@ def test_cli_volume_section_export(scenario_path, tmp_path, capsys):
     assert top_cli.main(["export", str(out)]) == 0
     assert (out.parent / "export" / "synthetic-test.kmz").is_file()
     assert maps_cli.main(["section", str(scenario_path)]) == 2  # neither --to nor --azimuth-deg
+
+
+# --- altitude levels (docs/INTERFACES.md section 7, task rp1-3) --------------------------------
+
+
+def test_highest_levels_are_altitudes_above_the_highest_ground(sc, lk):
+    ds = small_volume(sc, lk, heights_above="highest")
+    signal_files.validate_volume(ds)
+    assert ds.attrs["levels"] == "altitude_amsl" and ds.attrs["height_reference"] == "highest_ground"
+    assert ds["received_power_dbm"].dims == ("tag", "altitude_amsl", "north", "east")
+    assert "height_agl_m" not in ds.variables
+    # The reference is the highest ground on the grid inside any tag's square.
+    g = ds["ground_amsl_m"].values
+    E, N = np.meshgrid(ds["east_m"].values, ds["north_m"].values)
+    inside = np.zeros(g.shape, bool)
+    for te, tn in zip(ds["tag_east_m"].values, ds["tag_north_m"].values):
+        inside |= (np.abs(E - te) <= 600.0 + 1e-6) & (np.abs(N - tn) <= 600.0 + 1e-6)
+    assert ds.attrs["reference_amsl_m"] == np.nanmax(g[inside])
+    np.testing.assert_array_equal(ds["altitude_amsl_m"].values, ds.attrs["reference_amsl_m"] + np.array(HEIGHTS))
+    np.testing.assert_array_equal(ds["height_above_reference_m"].values, HEIGHTS)
+    assert ds.attrs["points_below_ground_clearance"] == 0
+
+
+def test_altitude_points_equal_direct_link_calls_and_nan_below_ground(sc, lk):
+    ref = 100.0  # the synthetic ground runs from 100 m to 160 m, so a level 20 m up is below the hill
+    ds = small_volume(sc, lk, reference_amsl_m=ref)
+    assert ds.attrs["height_reference"] == "given" and ds.attrs["reference_amsl_m"] == ref
+    alts = ds["altitude_amsl_m"].values
+    p = ds["received_power_dbm"].values
+    g = ds["ground_amsl_m"].values
+    drop = sc.receiver.antenna.height_below_platform_m
+    below = alts[:, None, None] < g[None] + 1.0
+    assert below[0].any() and not below[1].all()
+    # NaN wherever a level is below the ground plus 1 m, for both tags.
+    assert np.all(np.isnan(p[:, below]))
+    # Counted once per tag, over that tag's square.
+    assert ds.attrs["points_below_ground_clearance"] == sum(int(below[:, sq].sum()) for sq in _squares(ds, 600.0))
+    # Elsewhere each value is one link call with the drone at the level's altitude plus the antenna's drop.
+    t, tag = 0, sc.transmitters[0]
+    checked = 0
+    for (k, i, j) in np.argwhere(np.isfinite(p[t]) & ~below)[::37][:6]:
+        drone = GeoPoint(float(ds["lat_deg"].values[i, j]), float(ds["lon_deg"].values[i, j]), float(alts[k] + drop))
+        r = lk.received_power(tag, drone, LEVEL)
+        assert p[t, k, i, j] == r.received_power_dbm
+        assert ds["near_loss_db"].values[t, k, i, j] == r.near_loss_db
+        checked += 1
+    assert checked >= 3
+
+
+def _squares(ds, half_m):
+    E, N = np.meshgrid(ds["east_m"].values, ds["north_m"].values)
+    return [(np.abs(E - te) <= half_m + 1e-6) & (np.abs(N - tn) <= half_m + 1e-6)
+            for te, tn in zip(ds["tag_east_m"].values, ds["tag_north_m"].values)]
+
+
+def test_altitude_volume_in_parallel_equals_serial(sc, lk):
+    serial = small_volume(sc, lk, spacing_m=200.0, heights_above="highest")
+    parallel = volume.compute_volume(sc, spacing_m=200.0, heights_agl_m=HEIGHTS, extent_m=1200.0, components=True,
+                                     workers=2, heights_above="highest")
+    np.testing.assert_array_equal(parallel["received_power_dbm"].values, serial["received_power_dbm"].values)
+    assert parallel.attrs["reference_amsl_m"] == serial.attrs["reference_amsl_m"]
+
+
+def test_altitude_section_uses_the_highest_ground_on_its_line(sc, lk, tmp_path):
+    s = volume.compute_section(sc, "t-off", azimuth_deg=45.0, length_m=700.0, heights_agl_m=HEIGHTS,
+                               link_model=lk, heights_above="highest")
+    signal_files.validate_section(signal_files.read(signal_files.write(s, tmp_path / "s.nc")))
+    assert s["received_power_dbm"].dims == ("altitude_amsl", "along")
+    assert s.attrs["reference_amsl_m"] == np.nanmax(s["ground_amsl_m"].values) > 150.0
+    n = 70
+    k = 1
+    alt = float(s["altitude_amsl_m"].values[k])
+    drone = GeoPoint(float(s["lat_deg"].values[n]), float(s["lon_deg"].values[n]), alt + sc.receiver.antenna.height_below_platform_m)
+    assert s["received_power_dbm"].values[k, n] == lk.received_power(sc.transmitters[0], drone, LEVEL).received_power_dbm
+
+
+def test_level_arguments_are_checked(sc, lk):
+    with pytest.raises(ValueError, match="heights_above"):
+        small_volume(sc, lk, heights_above="sea")
+    with pytest.raises(ValueError, match="reference_amsl_m"):
+        small_volume(sc, lk, reference_amsl_m=float("nan"))
+
+
+def test_validation_rejects_files_that_mix_level_kinds(sc, lk):
+    alt = small_volume(sc, lk, spacing_m=200.0, heights_above="highest")
+    agl = small_volume(sc, lk, spacing_m=200.0)
+    mixed = alt.assign_coords(height_agl_m=(("height_agl",), np.array(HEIGHTS)))
+    with pytest.raises(signal_files.SignalFileError, match="one kind only"):
+        signal_files.validate_volume(mixed)
+    claims_altitude = agl.copy()
+    claims_altitude.attrs.update(levels="altitude_amsl", reference_amsl_m=100.0, height_reference="given")
+    with pytest.raises(signal_files.SignalFileError, match="one kind only"):
+        signal_files.validate_volume(claims_altitude)
+    no_reference = alt.copy()
+    del no_reference.attrs["reference_amsl_m"]
+    with pytest.raises(signal_files.SignalFileError, match="reference_amsl_m"):
+        signal_files.validate_volume(no_reference)
+    bad_kind = agl.copy()
+    bad_kind.attrs["levels"] = "pressure"
+    with pytest.raises(signal_files.SignalFileError, match="levels"):
+        signal_files.validate_volume(bad_kind)
+
+
+def test_export_names_altitude_levels(sc, lk, tmp_path):
+    ds = small_volume(sc, lk, heights_above="highest")
+    path = signal_files.write(ds, tmp_path / "v.nc")
+    alts = [f"{a:.1f}" for a in ds["altitude_amsl_m"].values]
+    paths = export.export(path, tmp_path / "out")
+    assert sorted(p.name for p in paths if p.suffix == ".tif") == sorted(
+        f"{t}_{a}m_amsl.tif" for t in ("t-off", "t-ref") for a in alts)
+    with rasterio.open(tmp_path / "out" / f"t-off_{alts[1]}m_amsl.tif") as r:
+        assert float(r.tags()["altitude_amsl_m"]) == ds["altitude_amsl_m"].values[1]
+        assert r.tags()["height_above_reference_m"] == "60"
+        np.testing.assert_array_equal(r.read(1)[::-1], np.where(np.isfinite(ds["received_power_dbm"].values[0, 1]),
+                                                                 ds["received_power_dbm"].values[0, 1], np.nan).astype(np.float32))
+    kmz = [p for p in paths if p.suffix == ".kmz"][0]
+    with zipfile.ZipFile(kmz) as z:
+        root = ET.fromstring(z.read("doc.kml"))
+        ns = {"k": "http://www.opengis.net/kml/2.2"}
+        names = [o.find("k:name", ns).text for o in root.findall(".//k:GroundOverlay", ns)]
+        assert names[1] == f"{alts[1]} m above sea level (60 m above the highest ground)"
+    # One level, by its altitude or by its height above the reference.
+    for h in (float(alts[0]), 20.0):
+        one = export.export(path, tmp_path / f"one{h:g}", height_m=h)
+        assert sorted(p.name for p in one if p.suffix == ".tif") == [f"t-off_{alts[0]}m_amsl.tif", f"t-ref_{alts[0]}m_amsl.tif"]
+    with pytest.raises(ValueError, match="above its reference"):
+        export.export(path, tmp_path / "none", height_m=25.0)
+
+
+def test_cli_altitude_volume_and_section(scenario_path, tmp_path, capsys):
+    out = tmp_path / "alt.nc"
+    assert top_cli.main(["volume", str(scenario_path), "--spacing-m", "200", "--heights-m", "30,60", "--extent-m", "800",
+                         "--workers", "1", "--heights-above", "highest", "--out", str(out)]) == 0
+    ds = signal_files.read(out)
+    assert ds.attrs["height_reference"] == "highest_ground"
+    assert "altitude levels" in capsys.readouterr().out
+    sec = tmp_path / "sec.nc"
+    assert top_cli.main(["section", str(scenario_path), "--tag", "t-off", "--azimuth-deg", "45", "--length-m", "300",
+                         "--heights-m", "30", "--reference-amsl-m", "120", "--out", str(sec)]) == 0
+    s = signal_files.read(sec)
+    assert s.attrs["height_reference"] == "given" and list(s["altitude_amsl_m"].values) == [150.0]
+    assert top_cli.main(["export", str(out)]) == 0

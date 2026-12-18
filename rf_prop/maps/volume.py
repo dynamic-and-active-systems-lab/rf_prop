@@ -4,11 +4,18 @@ Every value is one call to models.link.Link.received_power with the drone level 
 north. Nothing here changes the physics; it only chooses where to evaluate and stores the result
 in the layout of io/signal_files.py (docs/INTERFACES.md section 7).
 
-Heights: a volume is computed on levels of constant drone-antenna height above the ground below
-the drone (height_agl_m, terrain following). The drone's own height above sea level is that
-ground, plus height_agl_m, plus the antenna's drop below the drone (the scenario's
+Heights: by default a volume is computed on levels of constant drone-antenna height above the
+ground below the drone (height_agl_m, terrain following). The drone's own height above sea level is
+that ground, plus height_agl_m, plus the antenna's drop below the drone (the scenario's
 receiver.antenna.height_below_platform_m), because link.received_power takes the drone's position
 and subtracts the drop itself.
+
+With heights_above="highest" (or a reference_amsl_m given), the levels are constant antenna
+altitudes above sea level instead (altitude_amsl_m, as a flight at one altitude flies; added
+2026-12-17, task rp1-3): each asked-for height is taken above the highest ground on the grid, over
+every tag's square (for a section, on its line), or above the given reference. The drone is then at
+the level's altitude plus the antenna's drop. A point where the level is below the ground plus
+io.signal_files.MIN_CLEARANCE_M (1 m) is NaN and the link is not called there.
 
 Grid: east and north positions from the site's reference point, in its local east-north-up frame
 (models.geometry), at whole multiples of the spacing, so every volume of a site lines up. Each tag
@@ -52,6 +59,7 @@ DEFAULT_SPACING_M = 25.0
 DEFAULT_EXTENT_M = 2000.0
 DEFAULT_SECTION_SPACING_M = 5.0
 SECTION_MAX_SPACING_M = 5.0  # task brief: a section's spacing is never coarser than this
+HEIGHTS_ABOVE = ("ground", "highest")
 
 # Optional per-point components (io/signal_files.py), and the LinkResult field each comes from.
 COMPONENTS = {
@@ -111,15 +119,21 @@ class _Batch:
     wanted: np.ndarray  # (n_tag, n) bool
 
 
-def _evaluate(lk: Link, tags: tuple[TransmitterSpec, ...], batch: _Batch, heights_agl_m: np.ndarray,
-              components: bool) -> tuple[dict[str, np.ndarray], int, list[str]]:
-    """Received power (and components) of shape (n_tag, n_height, n) for one batch of points."""
+def _evaluate(lk: Link, tags: tuple[TransmitterSpec, ...], batch: _Batch, levels_m: np.ndarray,
+              components: bool, altitude: bool = False) -> tuple[dict[str, np.ndarray], int, list[str], int]:
+    """Received power (and components) of shape (n_tag, n_level, n) for one batch of points.
+
+    levels_m are heights above the ground below each point, or with altitude=True antenna altitudes
+    above sea level. Returns (values, points not evaluated, first reasons, points left NaN because
+    the altitude level is below the ground plus MIN_CLEARANCE_M).
+    """
     n = batch.lat_deg.size
-    shape = (len(tags), heights_agl_m.size, n)
+    shape = (len(tags), levels_m.size, n)
     names = ["received_power_dbm"] + (list(COMPONENTS) if components else [])
     out = {k: np.full(shape, np.nan) for k in names}
     drop_m = lk.scenario.receiver.antenna.height_below_platform_m
     failed = 0
+    below = 0
     messages: list[str] = []
     for j in range(n):
         g = batch.ground_amsl_m[j]
@@ -127,10 +141,17 @@ def _evaluate(lk: Link, tags: tuple[TransmitterSpec, ...], batch: _Batch, height
             if not batch.wanted[t, j]:
                 continue
             if not np.isfinite(g):
-                failed += heights_agl_m.size
+                failed += levels_m.size
                 continue
-            for k, h in enumerate(heights_agl_m):
-                drone = GeoPoint(float(batch.lat_deg[j]), float(batch.lon_deg[j]), float(g + h + drop_m))
+            for k, h in enumerate(levels_m):
+                if altitude:
+                    if not h >= g + signal_files.MIN_CLEARANCE_M:
+                        below += 1
+                        continue
+                    amsl = float(h + drop_m)
+                else:
+                    amsl = float(g + h + drop_m)
+                drone = GeoPoint(float(batch.lat_deg[j]), float(batch.lon_deg[j]), amsl)
                 try:
                     r = lk.received_power(tag, drone, provenance.LEVEL_NORTH)
                 except ValueError as e:
@@ -143,7 +164,7 @@ def _evaluate(lk: Link, tags: tuple[TransmitterSpec, ...], batch: _Batch, height
                 if components:
                     for name, (field, _, _) in COMPONENTS.items():
                         out[name][t, k, j] = getattr(r, field)
-    return out, failed, messages
+    return out, failed, messages, below
 
 
 # Worker processes each open the elevation data once, in the initializer.
@@ -155,9 +176,9 @@ def _init_worker(scenario: ScenarioSpec) -> None:
     _WORKER["link"] = Link(scenario)
 
 
-def _worker_row(i: int, batch: _Batch, heights_agl_m: np.ndarray, components: bool):
+def _worker_row(i: int, batch: _Batch, levels_m: np.ndarray, components: bool, altitude: bool = False):
     lk = _WORKER["link"]
-    return (i, *_evaluate(lk, lk.scenario.transmitters, batch, heights_agl_m, components))
+    return (i, *_evaluate(lk, lk.scenario.transmitters, batch, levels_m, components, altitude))
 
 
 def default_workers() -> int:
@@ -175,6 +196,80 @@ def check_heights(heights_agl_m) -> np.ndarray:
     if not np.all(np.isfinite(h)) or np.any(h <= 0):
         raise ValueError(f"heights_agl_m: every height must be above 0 m, got {list(heights_agl_m)}")
     return h
+
+
+@dataclass
+class Levels:
+    """The levels a volume or section is computed on.
+
+    kind: "height_agl" (values above the ground below each point) or "altitude_amsl" (antenna
+    altitudes above sea level). heights_m: the asked-for heights, sorted. For altitude levels,
+    reference_amsl_m and height_reference ("highest_ground" or "given"); values = reference +
+    heights.
+    """
+
+    kind: str
+    heights_m: np.ndarray
+    reference_amsl_m: float | None = None
+    height_reference: str | None = None
+
+    @property
+    def altitude(self) -> bool:
+        return self.kind == "altitude_amsl"
+
+    @property
+    def values_m(self) -> np.ndarray:
+        return self.heights_m + self.reference_amsl_m if self.altitude else self.heights_m
+
+
+def check_levels(heights_agl_m, heights_above: str = "ground", reference_amsl_m: float | None = None) -> tuple[np.ndarray, str | None]:
+    """Check the level arguments: (sorted heights, "highest_ground", "given" or None for heights
+    above the ground). A reference_amsl_m implies a given reference, whatever heights_above says."""
+    h = check_heights(heights_agl_m)
+    if heights_above not in HEIGHTS_ABOVE:
+        raise ValueError(f"heights_above must be one of {HEIGHTS_ABOVE}, got {heights_above!r}")
+    if reference_amsl_m is not None:
+        if not math.isfinite(float(reference_amsl_m)):
+            raise ValueError(f"reference_amsl_m must be finite, got {reference_amsl_m}")
+        return h, "given"
+    return h, ("highest_ground" if heights_above == "highest" else None)
+
+
+def _levels(heights: np.ndarray, reference: str | None, reference_amsl_m: float | None, ground_amsl_m: np.ndarray,
+            where: str) -> Levels:
+    if reference is None:
+        return Levels("height_agl", heights)
+    if reference == "given":
+        return Levels("altitude_amsl", heights, float(reference_amsl_m), "given")
+    g = np.asarray(ground_amsl_m, dtype=np.float64)
+    if not np.isfinite(g).any():
+        raise ValueError(f"heights_above='highest': there is no elevation data {where}, so no highest ground")
+    return Levels("altitude_amsl", heights, float(np.nanmax(g)), "highest_ground")
+
+
+def _level_coord_and_attrs(lv: Levels, below: int) -> tuple[dict, dict]:
+    """The levels' coordinate (and, for altitudes, the heights above the reference) and attributes."""
+    if not lv.altitude:
+        return {"height_agl_m": (("height_agl",), lv.heights_m, {
+            "units": "m", "long_name": "drone antenna height above the ground below it", "positive": "up"})}, {}
+    ref_text = ("the highest ground on the grid, over every tag's square (on the line, for a section)"
+                if lv.height_reference == "highest_ground" else "a reference altitude given when the file was made")
+    coords = {
+        "altitude_amsl_m": (("altitude_amsl",), lv.values_m, {
+            "units": "m", "long_name": "drone antenna altitude above mean sea level (EGM2008)", "positive": "up"}),
+        "height_above_reference_m": (("altitude_amsl",), lv.heights_m, {
+            "units": "m", "long_name": "altitude_amsl_m minus reference_amsl_m: the height asked for"}),
+    }
+    attrs = {
+        "levels": "altitude_amsl",
+        "reference_amsl_m": lv.reference_amsl_m,
+        "height_reference": lv.height_reference,
+        "height_note": f"altitude_amsl_m is the drone antenna's altitude above mean sea level (EGM2008), the asked-for "
+                       f"height above reference_amsl_m, {ref_text}; the drone itself is antenna_height_below_drone_m higher. "
+                       f"Points where a level is less than {signal_files.MIN_CLEARANCE_M:g} m above the ground are NaN.",
+        "points_below_ground_clearance": int(below),
+    }
+    return coords, attrs
 
 
 @dataclass
@@ -224,24 +319,35 @@ def compute_volume(
     components: bool = False,
     workers: int = 1,
     link_model: Link | None = None,
+    *,
+    heights_above: str = "ground",
+    reference_amsl_m: float | None = None,
 ) -> xr.Dataset:
     """A signal volume (docs/INTERFACES.md section 7) for every tag of the scenario.
 
     workers > 1 evaluates rows of the grid in that many processes (concurrent.futures), each
     opening the elevation data once. workers = 1 runs here, with link_model if given.
+
+    heights_above "ground" (the default): heights_agl_m are above the ground below each point.
+    "highest": they are altitudes above the highest ground on the grid (over every tag's square),
+    and the file has altitude levels. reference_amsl_m, if given, is the reference instead of the
+    highest ground (and implies altitude levels).
     """
     created = provenance.utc_now()
-    heights = check_heights(heights_agl_m)
+    heights, reference = check_levels(heights_agl_m, heights_above, reference_amsl_m)
     lk = link_model if link_model is not None else Link(scenario)
     grid = volume_grid(scenario, spacing_m, extent_m)
     tags = scenario.transmitters
     ground, src_idx = ground_lookup(lk.dem, grid.lat_deg, grid.lon_deg)
     tag_ground, _ = ground_lookup(lk.dem, [t.position.lat_deg for t in tags], [t.position.lon_deg for t in tags])
+    lv = _levels(heights, reference, reference_amsl_m, ground[grid.in_square.any(axis=0)], "on the grid")
+    levels_m = lv.values_m
 
     n_north, n_east = ground.shape
     names = ["received_power_dbm"] + (list(COMPONENTS) if components else [])
     data = {k: np.full((len(tags), heights.size, n_north, n_east), np.nan) for k in names}
     failed = 0
+    below = 0
     messages: list[str] = []
     batches = [
         _Batch(grid.lat_deg[i], grid.lon_deg[i], ground[i], grid.in_square[:, i, :]) for i in range(n_north)
@@ -250,30 +356,37 @@ def compute_volume(
     log.info("volume %s: %d x %d grid at %g m, %d heights, %d tags, %d link evaluations, %d process(es)",
              scenario.name, n_east, n_north, spacing_m, heights.size, len(tags), n_points, workers)
 
-    def store(i, out, nf, msgs):
-        nonlocal failed
+    def store(i, out, nf, msgs, nb):
+        nonlocal failed, below
         for k in names:
             data[k][:, :, i, :] = out[k]
         failed += nf
+        below += nb
         for m in msgs:
             if len(messages) < _MAX_MESSAGES and m not in messages:
                 messages.append(m)
 
     if workers <= 1:
         for i, b in enumerate(batches):
-            store(i, *_evaluate(lk, tags, b, heights, components))
+            store(i, *_evaluate(lk, tags, b, levels_m, components, lv.altitude))
             _progress(i + 1, n_north)
     else:
         ctx = multiprocessing.get_context("spawn")
         with ProcessPoolExecutor(max_workers=workers, mp_context=ctx, initializer=_init_worker,
                                  initargs=(scenario,)) as pool:
-            futures = [pool.submit(_worker_row, i, b, heights, components) for i, b in enumerate(batches)]
+            futures = [pool.submit(_worker_row, i, b, levels_m, components, lv.altitude) for i, b in enumerate(batches)]
             for done, f in enumerate(as_completed(futures), start=1):
                 store(*f.result())
                 _progress(done, n_north)
     if failed:
         log.warning("volume %s: %d of %d points could not be evaluated and are NaN; first reasons: %s",
                     scenario.name, failed, n_points, messages)
+    level_coords, level_attrs = _level_coord_and_attrs(lv, below)
+    if lv.altitude:
+        n_points -= below
+        log.info("volume %s: altitude levels %s m above sea level (%s, reference %.1f m); %d points below the ground "
+                 "plus %g m are NaN", scenario.name, [f"{v:.1f}" for v in levels_m], lv.height_reference,
+                 lv.reference_amsl_m, below, signal_files.MIN_CLEARANCE_M)
 
     used = lk.dem.source_names
     attrs = provenance.common_attrs(scenario, signal_files.VOLUME_SCHEMA, used, created)
@@ -284,6 +397,7 @@ def compute_volume(
         "link_evaluations": n_points,
         "points_not_evaluated": int(failed),
         "points_not_evaluated_reasons": "\n".join(messages) if messages else "none",
+        **level_attrs,
     })
     ref = scenario.site.reference
     tag_vars = {
@@ -296,7 +410,7 @@ def compute_volume(
         "tag_frequency_hz": (("tag",), np.array([t.frequency_hz for t in tags]), {"units": "Hz"}),
         "tag_eirp_dbm": (("tag",), np.array([t.eirp_dbm for t in tags]), {"units": "dBm"}),
     }
-    dims4 = ("tag", "height_agl", "north", "east")
+    dims4 = ("tag", lv.kind, "north", "east")
     data_vars = {
         "received_power_dbm": (dims4, data["received_power_dbm"], {
             "units": "dBm", "long_name": "median received power at the receiver input", "grid_mapping": "crs"}),
@@ -313,8 +427,7 @@ def compute_volume(
         data_vars=data_vars,
         coords={
             "tag_id": (("tag",), np.array([t.id for t in tags])),
-            "height_agl_m": (("height_agl",), heights, {
-                "units": "m", "long_name": "drone antenna height above the ground below it", "positive": "up"}),
+            **level_coords,
             "north_m": (("north",), grid.north_m, {
                 "units": "m", "long_name": "north of the site reference point", "standard_name": "projection_y_coordinate"}),
             "east_m": (("east",), grid.east_m, {
@@ -416,14 +529,21 @@ def compute_section(
     heights_agl_m=DEFAULT_HEIGHTS_AGL_M,
     components: bool = False,
     link_model: Link | None = None,
+    *,
+    heights_above: str = "ground",
+    reference_amsl_m: float | None = None,
 ) -> xr.Dataset:
-    """A signal section (docs/INTERFACES.md section 7) along a line starting at one tag."""
+    """A signal section (docs/INTERFACES.md section 7) along a line starting at one tag.
+
+    heights_above and reference_amsl_m as for compute_volume, the highest ground being the highest
+    on the line.
+    """
     created = provenance.utc_now()
     tags = {t.id: t for t in scenario.transmitters}
     if tag_id not in tags:
         raise ValueError(f"tag_id: {tag_id!r} is not in scenario {scenario.name!r}; it has {list(tags)}")
     tag = tags[tag_id]
-    heights = check_heights(heights_agl_m)
+    heights, reference = check_levels(heights_agl_m, heights_above, reference_amsl_m)
     lk = link_model if link_model is not None else Link(scenario)
     along, lat, lon, end_lat, end_lon = section_line(tag, to_lat_lon, azimuth_deg, length_m, spacing_m)
     ground, src_idx = ground_lookup(lk.dem, lat, lon)
@@ -434,10 +554,12 @@ def compute_section(
     site_clutter_m = scenario.site.clutter.height_m if scenario.site.clutter is not None else 0.0
     clutter = np.array([np.nan if i < 0 else (0.0 if used[i] in surface else site_clutter_m) for i in src_idx])
 
+    lv = _levels(heights, reference, reference_amsl_m, ground, "on the line")
     batch = _Batch(lat, lon, ground, np.ones((1, along.size), dtype=bool))
-    out, failed, messages = _evaluate(lk, (tag,), batch, heights, components)
+    out, failed, messages, below = _evaluate(lk, (tag,), batch, lv.values_m, components, lv.altitude)
     if failed:
         log.warning("section: %d points could not be evaluated and are NaN; first reasons: %s", failed, messages)
+    level_coords, level_attrs = _level_coord_and_attrs(lv, below)
 
     attrs = provenance.common_attrs(scenario, signal_files.SECTION_SCHEMA, used, created)
     attrs.update({
@@ -454,8 +576,9 @@ def compute_section(
         "tag_eirp_dbm": float(tag.eirp_dbm),
         "points_not_evaluated": int(failed),
         "points_not_evaluated_reasons": "\n".join(messages) if messages else "none",
+        **level_attrs,
     })
-    dims2 = ("height_agl", "along")
+    dims2 = (lv.kind, "along")
     data_vars = {
         "received_power_dbm": (dims2, out["received_power_dbm"][0], {
             "units": "dBm", "long_name": "median received power at the receiver input"}),
@@ -471,8 +594,7 @@ def compute_section(
         data_vars=data_vars,
         coords={
             "along_m": (("along",), along, {"units": "m", "long_name": "distance from the tag along the line"}),
-            "height_agl_m": (("height_agl",), heights, {
-                "units": "m", "long_name": "drone antenna height above the ground below it", "positive": "up"}),
+            **level_coords,
             "lat_deg": (("along",), lat, {"units": "degrees_north", "standard_name": "latitude"}),
             "lon_deg": (("along",), lon, {"units": "degrees_east", "standard_name": "longitude"}),
         },

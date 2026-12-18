@@ -5,6 +5,10 @@ grids that convert each source's heights to EGM2008 (and its positions to WGS84)
 data folder. This module adds the bookkeeping (what was fetched, its size, where it lives) and the
 check: with PROJ's network access off and every socket connection refused, the elevation data is
 opened again and, for a scenario, one far-model link evaluation is run.
+
+Imagery (task rp1-3): the tiles of each of the site's xyz_tiles imagery sources that cover its
+bounds are fetched too (rf_prop/imagery.py) and read back with the network blocked. A source whose
+API key is not in the environment is skipped with a message; the elevation data is still fetched.
 """
 
 from __future__ import annotations
@@ -23,7 +27,7 @@ import rasterio
 import yaml
 from pyproj import CRS, Transformer
 
-from .. import geometry, terrain
+from .. import geometry, imagery, terrain
 from ..link import Link
 from ..scenario import ScenarioSpec, SiteSpec, elevation_order, load_scenario, load_site
 from ..types import GeoPoint
@@ -73,6 +77,8 @@ class PrefetchResult:
     proj_grids: list[FileInfo] = field(default_factory=list)
     proj_folder: Path | None = None
     offline_check: str = ""
+    imagery: list[str] = field(default_factory=list)
+    imagery_check: list[str] = field(default_factory=list)
 
     def lines(self) -> list[str]:
         out = [f"site {self.site}: elevation sources {', '.join(self.sources)}"]
@@ -85,6 +91,11 @@ class PrefetchResult:
         out.append(f"PROJ grids (in {self.proj_folder}):" if self.proj_grids else "PROJ grids: none needed")
         out += [f"  {'fetched ' if f.fetched_now else 'had     '} {_mb(f.size_bytes):>10}  {f.path}" for f in self.proj_grids]
         out.append(f"offline check: {self.offline_check}")
+        if self.imagery or self.imagery_check:
+            out.append("imagery:")
+            out += self.imagery
+            out.append("imagery offline check:")
+            out += self.imagery_check
         return out
 
 
@@ -204,4 +215,23 @@ def prefetch(path: str | Path, scenario_loader=None) -> PrefetchResult:
             found = pyproj.datadir.get_data_dir()
             result.proj_grids.append(FileInfo(Path(found) / g, 0, False))
     result.offline_check = check_offline(site, names, scenario)
+    result.imagery = prefetch_imagery(site)
+    result.imagery_check = imagery.check_offline(site) if site.imagery_sources else []
     return result
+
+
+def prefetch_imagery(site: SiteSpec) -> list[str]:
+    """Fetch the site's tile imagery; one line per source saying what is on disk."""
+    lines = []
+    for src in site.imagery_sources:
+        if src.type == "file":
+            n = len(imagery.file_paths(src))
+            lines.append(f"  {src.name}: file source, {n} file(s) matching {src.path}" if n else
+                         f"  {src.name}: file source, no file matches {src.path} (put the imagery there)")
+            continue
+        try:
+            lines.append(imagery.download_tiles(site, src).line())
+        except imagery.ImageryError as e:
+            log.warning("imagery %s not fetched: %s", src.name, e)
+            lines.append(f"  {src.name}: not fetched: {e}")
+    return lines

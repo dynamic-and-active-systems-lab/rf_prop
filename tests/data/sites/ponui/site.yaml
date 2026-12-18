@@ -23,3 +23,19 @@ refractivity: {lapse_n_units_per_km: 43.3, sea_level_n_units: 333.7}
 
 ground_type: medium_dry_ground
 clutter: {clutter_class: scrub, height_m: 4}
+
+# Background pictures for the viewer only; nothing computed depends on them (docs/INTERFACES.md
+# section 7). LINZ Basemaps aerial imagery, CC BY 4.0, which allows keeping copies offline. The
+# tile address and the credit line are LINZ's own, from its Leaflet example
+# (github.com/linz/basemaps, docs/examples/index.leaflet.xyz.3857.html, commit 7bc78cd of
+# 2026-08-05); zoom 0 to 22 in Web Mercator from basemaps.linz.govt.nz/docs/user-guide/
+# technical-documentation/ ("LINZ Aerial Basemap"), read 2026-12-17. A key comes from
+# basemaps@linz.govt.nz (developer access) and is read from the environment, never stored.
+imagery_sources:
+  - name: linz_aerial
+    type: xyz_tiles
+    url: "https://basemaps.linz.govt.nz/v1/tiles/aerial/WebMercatorQuad/{z}/{x}/{y}.webp?api={api_key}"
+    max_zoom: 22
+    api_key_env: LINZ_BASEMAPS_API_KEY
+    license: CC BY 4.0
+    attribution: "LINZ CC BY 4.0 © Imagery Basemap contributors (https://www.linz.govt.nz/data/linz-data/linz-basemaps/data-attribution)"
