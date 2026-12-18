@@ -138,8 +138,7 @@ def test_prefetch_downloads_tiles_once_and_reads_them_offline(site, tmp_path, mo
     monkeypatch.setattr(urllib.request, "urlopen", server)
     src = site.imagery_sources[0]
     got = imagery.download_tiles(site, src)
-    b = site.bounds
-    want = imagery.tiles_for_bounds(b.south_deg, b.north_deg, b.west_deg, b.east_deg, Z)
+    want = imagery.tiles_for_bounds(*terrain._read_bounds(site), Z)  # the bounds plus elevation's margin
     assert got.zoom == Z and got.tiles == got.fetched == len(want) == len(server.urls) and got.missing == 0
     for x, y in want:
         assert (tmp_path / "data" / "imgtest" / "imagery" / "aerial" / str(Z) / str(x) / f"{y}.png").is_file()
@@ -151,8 +150,7 @@ def test_prefetch_downloads_tiles_once_and_reads_them_offline(site, tmp_path, mo
 
 
 def test_a_tile_the_server_lacks_is_asked_for_once(site, monkeypatch):
-    b = site.bounds
-    first = imagery.tiles_for_bounds(b.south_deg, b.north_deg, b.west_deg, b.east_deg, Z)[0]
+    first = imagery.tiles_for_bounds(*terrain._read_bounds(site), Z)[0]
     server = FakeServer(missing=[first])
     monkeypatch.setattr(urllib.request, "urlopen", server)
     got = imagery.download_tiles(site, site.imagery_sources[0])

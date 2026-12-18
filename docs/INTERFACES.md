@@ -131,9 +131,10 @@ hold. Every module came from uavrt_sim's `models/`, `maps/`, `io/` and `viz/`.
 | `antenna.py` | uavrt_sim task w1-4 | done |
 | `cover.py` | coordinator | done |
 | `fading.py`, `Link.faded_power` | task rp1-1 | done (section 13) |
-| `Link.received_power_batch`, shadowing covariance, `OutsideTerrainError` | task rp1-2 | contract written (section 14); not built |
+| `Link.received_power_batch`, shadowing covariance, `OutsideTerrainError` | task rp1-2; `workers` coordinator | done (section 14) |
 | `maps/`, `io/signal_files.py` | uavrt_sim task w2-1; the file layout is the coordinator's | done |
-| `viz/` | uavrt_sim task w2-3 | done; needs `rf_prop[viz]` |
+| `viz/` | uavrt_sim task w2-3; `viz/basemap.py` task rp1-3 | done; needs `rf_prop[viz]` |
+| `imagery.py` (imagery sources, tile download, resampling, hillshade) | task rp1-3 | done (section 7) |
 | `cli.py` | coordinator | done: `rf-prop prefetch/volume/section/export/view/figures` |
 
 **For projects built on rf_prop.** A project with its own scenario keys reads its YAML, takes
@@ -302,7 +303,8 @@ The `fading` section is read by `fading.py` (section 13, which defines its keys)
 has `name`, `type`, `license` and `attribution` (shown on every page that uses it), and by type:
 `xyz_tiles` (`url` with `{z}`, `{x}`, `{y}` and optionally `{api_key}`; `max_zoom`; `api_key_env`,
 the name of an environment variable holding the key) or `file` (`path` in the site's data folder,
-a georeferenced GeoTIFF, glob allowed). An API key is read from the environment at download time and
+a georeferenced GeoTIFF, glob allowed). Tiles are downloaded for the site's bounds plus the
+same margin as elevation (about 1 km). An API key is read from the environment at download time and
 is never written to a file, a log, a cache path or a page. Only sources whose license allows keeping
 copies offline belong here (LINZ Basemaps, CC BY 4.0, does; Google's and Esri's imagery do not). A
 hillshade drawn from the site's own elevation data is always available and needs no entry.
@@ -353,6 +355,10 @@ with made-up values for building a viewer before real ones exist.
   everywhere; or a reference altitude given explicitly (a take-off point's ground, say). The
   reference is stored (`reference_amsl_m`, and `height_reference`: `"highest_ground"` or
   `"given"`). A point where a level would put the antenna below its ground plus 1 m is NaN.
+  Such a file also has `height_above_reference_m` on the `altitude_amsl` dimension (the heights
+  asked for) and the attribute `points_below_ground_clearance` (how many points were left NaN);
+  its GeoTIFFs are named by altitude to 0.1 m (`kiwi-1_149.2m_amsl.tif`). The "highest ground on
+  the grid" is over the points inside some transmitter's square, the points computed.
   The schema stays `signal_volume/1`; readers must look at `levels`. Grid positions are `east_m` and `north_m`
   from the site reference point, with `lat_deg` and `lon_deg` for each. `ground_amsl_m` is stored,
   so views above the transmitter or above sea level are derived by interpolating each column within the

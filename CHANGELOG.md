@@ -4,6 +4,19 @@ What changed in each release, and whether any result changed for the same inputs
 validation against field data is checked against this code's output, so a changed result is always
 listed. Dates are when the change reached `main`.
 
+## 0.4.0 (2026-12-18)
+
+- **Constant-altitude volumes and sections** (contract section 7, task rp1-3): `volume` and
+  `section` take `--heights-above highest` or `--reference-amsl-m`; the files carry
+  `levels = "altitude_amsl"`, and `view`, `export` and `figures` read both kinds.
+- **Background maps in the viewer** (task rp1-3): a 2 m hillshade from the site's elevation data,
+  and imagery from a site's new `imagery_sources` (LINZ Basemaps aerial for Ponui, CC BY 4.0, key
+  from `LINZ_BASEMAPS_API_KEY`, never stored), under the signal in the map view and draped in 3D;
+  `view --basemap`, `--basemap-resolution-m`, `--site`. `prefetch` downloads the tiles for the
+  site's bounds plus elevation's 1 km margin. Pillow joins the `viz` extra.
+- Results changed for the same inputs: none (volume, section, GeoTIFF and KMZ made with the defaults
+  before and after compared, task rp1-3).
+
 ## 0.3.0 (2026-12-16)
 
 - **Worker processes for the batch** (contract section 14): `Link.received_power_batch(..., workers=k)`

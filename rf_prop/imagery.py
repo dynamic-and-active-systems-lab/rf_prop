@@ -46,6 +46,7 @@ from rasterio.transform import Affine, from_origin
 
 from . import geometry
 from .scenario import ImagerySource, SiteSpec
+from .terrain import _read_bounds
 from .types import GeoPoint
 
 log = logging.getLogger(__name__)
@@ -227,12 +228,13 @@ class TileDownload:
 
 
 def download_tiles(site: SiteSpec, source: ImagerySource) -> TileDownload:
-    """Fetch every tile of an xyz_tiles source covering the site's bounds that is not on disk yet."""
+    """Fetch every tile of an xyz_tiles source covering the site's bounds plus the margin elevation is
+    read with (about 1 km, terrain._MARGIN_M) that is not on disk yet, so a transmitter's square near
+    the edge of the bounds still has imagery."""
     if source.type != "xyz_tiles":
         raise ValueError(f"imagery source {source.name!r} is of type {source.type!r}, not xyz_tiles")
     z = site_zoom(site, source)
-    b = site.bounds
-    tiles = tiles_for_bounds(b.south_deg, b.north_deg, b.west_deg, b.east_deg, z)
+    tiles = tiles_for_bounds(*_read_bounds(site), z)  # (south, north, west, east) with the margin
     result = TileDownload(source.name, z, tiles=len(tiles), folder=cache_folder(site, source) / str(z))
     key = None
     for x, y in tiles:
