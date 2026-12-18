@@ -21,10 +21,11 @@ makes two rules stricter here than in uavrt_sim:
 
 ## How the work is organized
 
-As in uavrt_sim (its `CLAUDE.md` has the details): the **coordinator**, a Claude chat session
-that Michael Shafer (the PI) talks to, owns the contract, the shared code (`types.py`, `rng.py`,
-`scenario.py`, `blend.py`, `link.py`, `cover.py`, `cli.py`), the plan and the task briefs, and
-reviews every pull request. Michael merges.
+The **coordinator** is a Claude chat session that Michael Shafer (the PI) talks to. Since
+2026-12-18 rf_prop has its own, separate from uavrt_sim's; it starts from `docs/HANDOFF.md`. It
+owns the contract, the shared code (`types.py`, `rng.py`, `scenario.py`, `blend.py`, `link.py`,
+`cover.py`, `cli.py`), the plan, the task briefs and the releases, reviews every task's work and
+merges it into `main`. Projects that use rf_prop ask for changes through Michael, as written notes.
 
 **Coordinator changes** (the contract, the plan, the briefs, shared code, this file) are committed
 straight to `main` in Michael's checkout, with no pull request and no branch (decided 2026-12-15).
