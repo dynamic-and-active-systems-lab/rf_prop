@@ -1,0 +1,7 @@
+pairs,pairs_survey,pairs_range_line,sigma_per_pulse_db,sigma_per_pulse_survey_db,quantity,spearman,p,median_abs_change_db
+133,55,78,1.6985,1.6394,,,,
+55,,,,,|pair difference| against |change in tilt_deg|,0.2417,0.0754,
+55,,,,,|pair difference| against |change in acc_m_s2|,0.0703,0.6098,
+55,,,,,|pair difference| against |change in swing_tilt_deg|,0.2276,0.0946,
+55,,,,,|pair difference| against |change in pendulum gain change| (ideal),-0.0668,0.6279,0.0036
+55,,,,,|pair difference| against |change in pendulum gain change| (best F10),-0.0688,0.6179,0.0032

@@ -1,0 +1,6 @@
+variant,pulses,heard,missed,expected_missed_per_pulse,expected_missed_group_model,expected_missed_calibrated,offset_fit_db,expected_missed_per_pulse long_range B,missed long_range B,expected_missed_per_pulse range_line A,missed range_line A,expected_missed_per_pulse range_line B,missed range_line B,expected_missed_per_pulse survey A,missed survey A,expected_missed_per_pulse survey B,missed survey B
+w4-1 predictions,4896,4783,113,323.3075,256.0700,190.8551,8.2000,145.6026,88,86.0295,0,0.8661,3,83.5348,17,7.2744,5
+ideal dipole,4896,4783,113,323.3075,256.0700,190.8551,8.2000,145.6026,88,86.0295,0,0.8661,3,83.5348,17,7.2744,5
+best F (F10),4896,4783,113,325.5015,257.4400,190.8676,8.2000,145.5989,88,86.4290,0,0.8915,3,85.1221,17,7.4601,5
+two-ray alone,4896,4783,113,251.8894,178.9200,192.5271,5.9000,119.7738,88,46.7316,0,2.0924,3,75.8045,17,7.4871,5
+"two-ray alone, best F (F10)",4896,4783,113,253.9901,180.5100,191.2277,5.9000,119.7800,88,47.0877,0,2.1369,3,77.2789,17,7.7066,5
