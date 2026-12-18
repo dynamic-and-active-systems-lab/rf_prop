@@ -75,6 +75,10 @@ Later the same day uavrt_sim's fast replay (its task w5-1) showed the prediction
 beyond about 500 m; an addendum adding that as cause (g) is at the end of the brief, and Michael
 pasted it into the running task.
 
+**Status, later 2026-12-18:** rp2-1 is merged with a coordinator's review at the end of its report.
+The proposed next step is in the plan's row "Next model change: how the far model meets the near
+model": a study task first, then one package change. Waiting for Michael's go.
+
 ## Other open work (details in `docs/PLAN.md`)
 
 - **Altitude levels from the ground up.** Michael wants levels from the lowest ground to a fixed

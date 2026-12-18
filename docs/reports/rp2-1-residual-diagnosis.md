@@ -313,3 +313,23 @@ Not checked:
 3. **The range line's 2 to 4 dB lower noise floor.** If you remember anything that differed on that
    flight (receiver warm-up, the channelizer resets at start), it decides whether the range line's
    absolute levels in step 1 can be trusted to those 2 to 4 dB.
+
+## Coordinator's review (2026-12-18)
+
+Accepted and merged. The offline tests pass on the branch (670, run in a clean checkout). An
+independent check from uavrt_sim's files (w4-1's `predictions.csv.gz` joined to the validation
+report's, heard pulses at least 6 m up, offsets per tag and flight kind) gives the same headline:
+range line tag A beyond 500 m sits +9.7 dB above the default model and +3.4 dB above two-ray alone,
+and P.1812 predicts a median 8.0 dB more loss than two-ray from 500 to 1,000 m. For tag B on the
+range line at the same distances the two models differ by 0.2 dB.
+
+That difference between the tags points at a cause the report does not test. Tag A sits in a
+hollow: in the validation report's example profiles (`profiles.json`), the ground rises 1.2 to
+1.8 m within 2 to 20 m of tag A, and in the 350 m example a point 20 m out is above the line from
+the tag at 1 m to the drone. Tag B sits where the ground falls away. The far model is evaluated with
+the transmitter raised to 1 m (contract section 6, rule 1), so that lip, a wavelength or two from
+the tag, becomes a diffracting edge for P.1812, while the near model fits a tilted plane over the
+same ground and sees no edge. The data follow the near model there. This was seen on four example
+profiles only, none of them on the range line's southwest legs, so it is a hypothesis for the next
+task, not a finding. "Clear paths" in step 1 and item 2 above should be read with it in mind: what
+tag A's paths cross within the first few meters is not clear to P.1812.
