@@ -67,7 +67,9 @@ already exists (`scenario.data_dir()`).
    verified, and say plainly when it was not.
 6. **Nothing project-specific.** No tags, pulses, receivers' digital units or flight software
    here; those belong to the project that uses rf_prop. Generic words: transmitter, receiver,
-   platform.
+   platform. The one exception is `studies/<task id>/`: a study of the model against another
+   project's field data, outside the package. Project words are allowed there, it reads the other
+   project's files where they are, and nothing in `rf_prop/` or `tests/` may import from it.
 7. **Git:** commit only your own files, with `git add <your paths>`. Never push to `main`, never
    merge, never force-push.
 

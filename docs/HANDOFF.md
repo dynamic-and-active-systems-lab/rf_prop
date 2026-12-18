@@ -64,6 +64,11 @@ with numbers before any model changes; then one model change at a time, each rel
 changed results listed. A model change moves uavrt_sim's numbers and its fitted fading values, so
 tell its coordinator (through Michael) what to rerun and refit.
 
+**Status, 2026-12-18:** Michael said go. The diagnosis is task rp2-1
+(`docs/tasks/rp2-1-residual-diagnosis.md`, command `/rp2-1`), committed to `main`; it writes its
+code in `studies/` (the exception to "nothing project-specific", now in `CLAUDE.md`). When its
+report is in, review it and write the brief for the first model change it points to.
+
 ## Other open work (details in `docs/PLAN.md`)
 
 - **Altitude levels from the ground up.** Michael wants levels from the lowest ground to a fixed

@@ -2,6 +2,7 @@
 sites/*/dem/
 # Run outputs
 runs/
+studies/*/cache/
 __pycache__/
 *.egg-info/
 .pytest_cache/
