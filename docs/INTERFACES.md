@@ -422,6 +422,18 @@ These are open. A task that runs into one says so in its report rather than deci
    everywhere. Per-site values change the loss by up to 2 dB on deeply shadowed paths at Ponui and
    much less elsewhere (task w1-3). Decided 2026-12-06: site settings, passed by the link module
    (task w1-3b). Closed.
+8. **Validated range: 500 m.** Recorded 2026-12-18 by Michael and the coordinator. Within 500 m
+   of ground distance (two-ray alone, then the blend), the median matches the field data to about
+   2 dB with the platform 30 to 120 m up (Cumbria surveys, found tags). Beyond 500 m, where P.1812
+   is used alone, the model predicts too little signal: 9 to 10 dB for Cumbria tag A at 0.5 to 1 km
+   (two-ray alone was within about 3 dB there), a few dB for tag B, 7 to 17 dB at 1.7 to 2.2 km if
+   the tags' power was unchanged, and it falls off faster than measured at 2.7 to 6.3 km (Don
+   Gagne's test collar: about 30 dB per decade against two-ray's 40). The sign of the gradient is
+   right at every range; its size is too large beyond 500 m. Uses that need only the direction of
+   increasing signal (path planning) can use the model beyond 500 m; uses that need levels or the
+   slope (detection-range planning, estimating range or transmitter power) should treat results
+   beyond 500 m as pessimistic and unvalidated. Evidence: task rp2-1's report and its coordinator's
+   review, uavrt_sim's task w5-1. Open: the far-model study in the plan.
 ## 10. Dependencies
 
 `numpy`, `pyyaml`, `pyproj`, `rasterio`, `xarray`, `h5netcdf`, `h5py` and Py1812 (pinned to a

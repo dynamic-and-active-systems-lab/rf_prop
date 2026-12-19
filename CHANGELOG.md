@@ -4,6 +4,12 @@ What changed in each release, and whether any result changed for the same inputs
 validation against field data is checked against this code's output, so a changed result is always
 listed. Dates are when the change reached `main`.
 
+## Unreleased
+
+- **Contract section 9, gap 8: the validated range is 500 m** (documentation only). Beyond 500 m the
+  model predicts too little signal; the direction of the gradient is right, its size too large.
+  Results changed for the same inputs: none.
+
 ## 0.4.0 (2026-12-18)
 
 - **Constant-altitude volumes and sections** (contract section 7, task rp1-3): `volume` and

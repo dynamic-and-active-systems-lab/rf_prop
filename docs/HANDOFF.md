@@ -97,6 +97,10 @@ collar read 8 to 13 dB weaker from the same spot in other sessions, so time and 
 collar height on its bush not recorded; no PX4 logs in the dump. Michael emailed Don (2026-12-18)
 about the collar's position, height and handling. The dog runs are not usable for propagation.
 
+**Decision, 2026-12-19:** beyond 500 m is listed as a known limitation (contract section 9, gap 8);
+the far-model study is deferred until Don's answers or a designed field test. uavrt_sim may build
+on v0.4.0 as the draft model now.
+
 ## Other open work (details in `docs/PLAN.md`)
 
 - **Altitude levels from the ground up.** Michael wants levels from the lowest ground to a fixed
