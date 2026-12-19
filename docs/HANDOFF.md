@@ -97,6 +97,17 @@ collar read 8 to 13 dB weaker from the same spot in other sessions, so time and 
 collar height on its bush not recorded; no PX4 logs in the dump. Michael emailed Don (2026-12-18)
 about the collar's position, height and handling. The dog runs are not usable for propagation.
 
+**Don's answer, 2026-12-19:** the test collar hung on a bush about 0.9 m (3 ft) above the ground,
+and was taken down and put back each day. So the Nov-9 afternoon line (all one day) is one
+placement, and Nov-8's 13 dB shortfall from the same distance fits a different hanging. The Nov-9
+morning's 8 dB shortfall from the same spot does not (same day, no ferrites, a noise floor 7 dB
+higher): either the collar was also moved between morning and afternoon, or the interference
+biased the morning's levels. Not yet asked. At 0.9 m
+the collar is at P.1812's own 1 m floor, so on that line P.1812 runs almost without contract
+section 6 rule 1's raise and two-ray correction: a direct test of the far model itself, separate
+from the near-ground handling suspected at Cumbria. Two-ray's breakpoint there is about 220 m, so
+the whole line is in its 40 dB per decade regime; measured is about 30.
+
 **Decision, 2026-12-19:** beyond 500 m is listed as a known limitation (contract section 9, gap 8);
 the far-model study is deferred until Don's answers or a designed field test. uavrt_sim may build
 on v0.4.0 as the draft model now.
