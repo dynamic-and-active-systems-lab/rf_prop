@@ -685,7 +685,8 @@ pattern_db = - w(e) * sum over m = 1..M of  a_m * cos(m * (az - phi_m))
 
 `az` is the azimuth from the transmitter toward the platform, in degrees clockwise from true north;
 `e` is the platform's elevation above the transmitter's horizon (the horizontal plane through the
-transmitter), in degrees; `M` is the number of
+transmitter), in degrees. Both are taken toward the receiving antenna, the direction the signal
+travels (for a hanging antenna, a few meters below the platform; task rp3-1). `M` is the number of
 harmonics, `a_m` (dB, at least 0) and `phi_m` (degrees) each harmonic's amplitude and the direction
 of its strongest signal. It has no constant term, so its average over azimuth is 0 dB and the
 transmitter's EIRP keeps its meaning as the azimuth average.

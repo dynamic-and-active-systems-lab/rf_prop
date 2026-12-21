@@ -75,6 +75,13 @@ The steps, one `step` call each, in this order (subagents make these calls thems
 rp3-3's step 7 asks for screenshots of the page on Michael's Mac. If you cannot take them, say so
 in the report and carry on; that alone does not stop the batch.
 
+## Resuming a stopped batch
+
+If Michael says to resume, do not run `init`: the state file keeps what is done. Start with the
+first task that is not `done` in `batch_status.py show`, from its step 1 if it never started; a
+task already marked `done` is not run again, and its branch (with any coordinator fix on it) is
+the base for the next.
+
 ## At the end
 
 Run `show` one last time and give Michael, in a few lines: each task's result and pull request,
