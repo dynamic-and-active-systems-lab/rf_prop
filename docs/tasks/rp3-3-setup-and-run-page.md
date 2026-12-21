@@ -3,9 +3,10 @@ description: "Task rp3-3: rf-prop ui, a local page to set up a scenario from the
 ---
 
 You are task rp3-3 (task id `rp3-3-setup-and-run-page`) in `~/Developer/rf_prop`. **Start only after
-tasks rp3-1 (transmitter pattern) and rp3-2 (parameter list) are merged into `main`.** Before
-anything else, make your own worktree and branch, `rp3-3-setup-and-run-page`, as `CLAUDE.md`
-describes under "Your branch and folder", and work only there. Then read these, in order:
+tasks rp3-1 (transmitter pattern) and rp3-2 (parameter list) are merged into `main`**, or, in the
+batch (`docs/tasks/rp3-batch.md`), from rp3-2's branch as the batch says. Before anything else, make
+your own worktree and branch, `rp3-3-setup-and-run-page`, as `CLAUDE.md` describes under "Your
+branch and folder" (or as the batch says), and work only there. Then read these, in order:
 
 1. `CLAUDE.md`: how this repository is worked on, and the rules every task follows.
 2. `docs/INTERFACES.md`: section 7 (scenario and site files; signal volume and section files),

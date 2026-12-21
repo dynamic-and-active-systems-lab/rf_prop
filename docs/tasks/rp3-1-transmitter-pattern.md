@@ -31,9 +31,9 @@ nothing else in those files:
   `faded_power_dbm`, and filling it in `Link.faded_power`. If `received_power_batch` offers faded
   power, the same there; if it does not, say so and add nothing.
 - `rf_prop/scenario.py`: reading the scenario-level `transmitter_pattern` section (kept as a dict,
-  as `fading` is) and the per-transmitter key `pattern_harmonics` (kept as given). Validation of
-  their contents belongs in your module, as `FadingField` validates `fading`.
-- `rf_prop/rng.py`: the stream name `tx_pattern`, if names are listed there.
+  as `fading` is) and the per-transmitter block `pattern` (kept as given). Validation of their
+  contents belongs in your module, as `FadingField` validates `fading`.
+- `rf_prop/rng.py`: nothing, unless stream names are listed there (`tx_pattern/<transmitter id>`).
 - `tests/data/scenarios/`: one example scenario with the section, if the examples show every key.
 
 Everything else is read-only, including `tests/test_contract.py` (the coordinator adds your
@@ -45,11 +45,15 @@ signatures to it).
 
 1. `TransmitterPattern(scenario)` reads and validates the section and the per-transmitter
    patterns, rejecting unknown keys, out-of-range values (harmonics 1 to 4; amplitudes at least 0;
-   the band and taper as section 15 says) and `pattern_harmonics` on a transmitter whose order
-   exceeds 4 or repeats. Not enabled or absent: `pattern_db` returns zeros of the broadcast shape.
-2. The draws from stream `tx_pattern` exactly as section 15 orders them, the scaling to the exact
+   the band and taper as section 15 says), a transmitter's `measured` list whose order exceeds 4 or
+   repeats, and an enabled transmitter with no `peak_to_peak_db` from its block or the section and
+   no `measured` list (the message names the transmitter). Per-transmitter values override the
+   section's. Not enabled, absent, or off for that transmitter: `pattern_db` returns zeros of the
+   broadcast shape.
+2. The draws from each transmitter's own stream `tx_pattern/<transmitter id>` exactly as section 15
+   says (a fixed number per transmitter; none for a `measured` one), the scaling to the exact
    peak-to-peak on the 0.25-degree grid, and the elevation weight with its cos-squared tapers.
-3. In `Link.faded_power`: the azimuth from the transmitter to the platform and the platform's
+3. In `Link.faded_power`, always filling `pattern_db` (0.0 when off): the azimuth from the transmitter to the platform and the platform's
    elevation seen from the transmitter, from the geometry `LinkResult` already carries (say in your
    report exactly how you turned the receiver's angles around, and whether earth curvature matters
    at the ranges rf_prop covers).

@@ -128,9 +128,14 @@ on v0.4.0 as the draft model now.
   points (rp1-3 calls `Dem._lookup`).
 - **The setup-and-run page** (Michael, 2026-12-21): briefs rp3-1 (transmitter pattern, contract
   section 15), rp3-2 (parameter list) and rp3-3 (`rf-prop ui`). The direction term moved from
-  uavrt_sim to rf_prop the same day; uavrt_sim's coordinator was asked what its running task w5-3
-  should do, and whether section 15 needs changes, before rp3-1 starts. When rp3-1 and rp3-2 are
-  both merged, add section 15's keys to `parameters.py` and rp3-1's signatures to the contract test.
+  uavrt_sim to rf_prop the same day; uavrt_sim agreed, dropped its own from task w5-3, and asked for
+  six changes, all made in section 15. The three run as one batch, `/rp3-batch`
+  (`docs/tasks/rp3-batch.md`), on stacked branches (rp3-2 on rp3-1, rp3-3 on rp3-2), so in the
+  batch rp3-2 includes section 15's keys itself. Review and merge in order, then add rp3-1's
+  signatures to the contract test. After rp3-1's release, tell uavrt_sim (it will take
+  `pattern_db` through `Link.faded_power` and drop its own `direction` key). Progress file and
+  status line: `.claude/batch_status.py`; `.claude/settings.local.json` on Michael's Mac (not
+  tracked) points the status line at it.
 
 ## Michael
 

@@ -380,7 +380,7 @@ with made-up values for building a viewer before real ones exist.
 
 ## 8. Random numbers
 
-Every random draw comes from `rng.stream(seed, name)` with the scenario's seed. `fading.py` (section 13) draws from `shadowing` and `fast_fading`, and `transmitter_pattern.py` (section 15) from `tx_pattern`; `noise` is reserved for a
+Every random draw comes from `rng.stream(seed, name)` with the scenario's seed. `fading.py` (section 13) draws from `shadowing` and `fast_fading`, and `transmitter_pattern.py` (section 15) from `tx_pattern/<transmitter id>`; `noise` is reserved for a
 project's receiver noise. Projects built on rf_prop must not use these names for anything else:
 
 | Name | Used for |
@@ -388,7 +388,7 @@ project's receiver noise. Projects built on rf_prop must not use these names for
 | `noise` | Receiver noise samples |
 | `shadowing` | Slow, position-correlated variation |
 | `fast_fading` | Rician fading |
-| `tx_pattern` | Each transmitter's direction pattern (section 15) |
+| `tx_pattern/<transmitter id>` | That transmitter's direction pattern (section 15); one stream per transmitter, so adding or reordering transmitters changes no other's draws |
 
 A project adds its own names in its own contract. A stream is shared by all transmitters;
 components that need one draw per transmitter take them in the scenario's transmitter order.
@@ -683,8 +683,9 @@ the platform, added to the link loss after the blend with shadowing and fading (
 pattern_db = - w(e) * sum over m = 1..M of  a_m * cos(m * (az - phi_m))
 ```
 
-`az` is the azimuth from the transmitter to the platform (degrees clockwise from true north), `e`
-the platform's elevation seen from the transmitter (above the horizontal), `M` the number of
+`az` is the azimuth from the transmitter toward the platform, in degrees clockwise from true north;
+`e` is the platform's elevation above the transmitter's horizon (the horizontal plane through the
+transmitter), in degrees; `M` is the number of
 harmonics, `a_m` (dB, at least 0) and `phi_m` (degrees) each harmonic's amplitude and the direction
 of its strongest signal. It has no constant term, so its average over azimuth is 0 dB and the
 transmitter's EIRP keeps its meaning as the azimuth average.
@@ -701,53 +702,73 @@ and falls to 0 outside it over `taper_deg`, as `cos^2` of the angle into the tap
 degrees at its end. Defaults: band 0 to 80 degrees, taper 10 degrees, so the term is full up to
 80 degrees and gone at 90. `elevation_high_deg + taper_deg` may not exceed 90. Below the band
 (a platform below the transmitter) it tapers the same way. Which elevations the term really acts at
-is not known: tag B shows it at steep angles; the Cumbria surveys show little at shallow ones.
-That is why the band is a setting.
+is not known. The evidence (task rp2-1, step 5) puts tag B's term above 60 degrees and small below
+it. The default band of 0 to 80 degrees is a choice, not what tag B showed; a setting like Cumbria's
+tag B is a band of about 55 to 85 degrees with the taper (`elevation_high_deg: 80`, `taper_deg: 10`
+reaches 90; for 85, use `taper_deg: 5`). That is why the band is a setting.
 
-**Scenario keys.** A scenario-level section, read by `transmitter_pattern.py`:
+**Scenario keys.** A scenario-level section, read by `transmitter_pattern.py`. Its `enabled` is the
+one switch for every transmitter's pattern:
 
 ```yaml
 transmitter_pattern:
-  enabled: true            # default false; no section means no pattern
-  peak_to_peak_db: 10      # required when enabled: each drawn pattern's range over azimuth, w = 1
+  enabled: true            # default false; no section means no pattern for any transmitter
+  peak_to_peak_db: 10      # each drawn pattern's range over azimuth, w = 1; see below
   harmonics: 2             # optional, 1 to 4, default 2
   elevation_low_deg: 0     # optional
   elevation_high_deg: 80   # optional
   taper_deg: 10            # optional
 ```
 
-A transmitter may set its own pattern, which replaces the drawn one (to reproduce a measured tag):
+A transmitter may override any of these for itself with a `pattern` block (added 2026-12-21 at
+uavrt_sim's request: Cumbria tag B showed about 10 dB and tag A nothing fittable, and sweeps vary it
+per transmitter), and may give a measured pattern that replaces the drawn one:
 
 ```yaml
 transmitters:
+  - id: A
+    pattern: {enabled: false}            # no pattern for this transmitter
   - id: B
-    pattern_harmonics:     # list of {order, amplitude_db, strongest_azimuth_deg}
-      - {order: 1, amplitude_db: 5.0, strongest_azimuth_deg: 16}
+    pattern:
+      peak_to_peak_db: 10
+      elevation_low_deg: 55
+      elevation_high_deg: 80
+      measured:                           # optional; replaces the drawn pattern
+        - {order: 1, amplitude_db: 5.0, strongest_azimuth_deg: 16}
 ```
 
-A transmitter's own pattern is used only when the section is enabled, so one switch turns all
-patterns off. Unknown keys are rejected, as elsewhere. No value is fitted: the peak-to-peak size is
-for the user or project to set or sweep (tag B: about 10 dB at steep angles; one tag).
+A transmitter's `pattern` keys are `enabled` (default true), `peak_to_peak_db`, `harmonics`,
+`elevation_low_deg`, `elevation_high_deg`, `taper_deg` and `measured` (a list of `{order,
+amplitude_db, strongest_azimuth_deg}`, orders 1 to 4, each at most once). With the section enabled,
+each transmitter whose pattern is on needs a `peak_to_peak_db` from its own block or the section,
+or a `measured` list; otherwise loading fails with the transmitter's id. A transmitter's `pattern`
+does nothing while the section is off. Unknown keys are rejected, as elsewhere. No value is
+fitted: the size is for the user or project to set or sweep (tag B: about 10 dB at steep angles;
+one tag).
 
-**Random draw.** Stream `tx_pattern` (section 8), at scenario build time, in transmitter order,
-with a fixed number of draws per transmitter whatever `harmonics` is: four complex coefficients
-`c_m = x_m + j y_m` with `x_m, y_m` standard normal. The first `M` give `a_m` proportional to `|c_m|`
-and `phi_m = arg(c_m)` (as a compass direction, degrees), and all `a_m` are then scaled by one factor
-so the pattern's range over azimuth (with `w = 1`, computed on a 0.25-degree grid) equals
-`peak_to_peak_db`. So every drawn pattern has exactly the set size, the split between harmonics and
-their directions are random, and adding a transmitter at the end changes nobody else's pattern. A
-transmitter with its own `pattern_harmonics` still takes its draws, so the others are unchanged.
+**Random draw.** Each transmitter draws from its own stream, `tx_pattern/<transmitter id>`
+(section 8), at scenario build time, so adding, removing or reordering transmitters never changes
+another transmitter's pattern (uavrt_sim's rule, its contract section 8, gap 9). Each takes a fixed
+number of draws whatever `harmonics` is: four complex coefficients `c_m = x_m + j y_m` with `x_m,
+y_m` standard normal. The first `M` give `a_m` proportional to `|c_m|` and `phi_m = arg(c_m)` (as a
+compass direction, degrees), and all `a_m` are then scaled by one factor so the pattern's range over
+azimuth (with `w = 1`, computed on a 0.25-degree grid) equals `peak_to_peak_db`. So every drawn
+pattern has exactly the set size, the split between harmonics and their directions are random, and
+changing `harmonics` or `peak_to_peak_db` keeps a transmitter's directions. A transmitter with a
+`measured` pattern uses it and draws nothing.
 
 **Interface** (task rp3-1):
 
 ```python
 transmitter_pattern.TransmitterPattern(scenario: ScenarioSpec)
     .enabled -> bool
-    .harmonics(transmitter_id: str) -> list[tuple[int, float, float]]   # (order, amplitude_db, strongest_azimuth_deg)
+    .harmonics(transmitter_id: str) -> list[tuple[int, float, float]]   # (order, amplitude_db, strongest_azimuth_deg); [] when off
     .pattern_db(transmitter_id: str, azimuth_deg, elevation_deg) -> np.ndarray
 ```
 
-`Link.faded_power` fills a new `LinkResult` field `pattern_db` (0.0 when not enabled), and
+`Link.faded_power` fills a new `LinkResult` field `pattern_db`, always present, 0.0 when the
+pattern is off for that transmitter (as `shadowing_db` and `fading_db` are; uavrt_sim logs it per
+pulse as `pattern_db`), and
 `LinkResult.faded_power_dbm` becomes `received_power_dbm - shadowing_db - fading_db - pattern_db`.
 `received_power_dbm` stays the median, so `received_power`, the batch and every existing output are
 unchanged. The batch gets the same field when it is asked for faded power (task rp3-1 says how, in
@@ -760,10 +781,11 @@ of names; absent or empty means the median).
 
 **What the task must check:** the formula against a hand computation; zero mean over azimuth;
 exact peak-to-peak for drawn patterns; the slope bound; continuity and the taper at the band edges
-and at 90 degrees; same seed same patterns, a different seed different ones, a transmitter added at
-the end leaves the others unchanged, `harmonics` changes no other transmitter's directions;
-`pattern_harmonics` reproduced exactly; with the section absent or disabled, every existing result
-bit for bit.
+and at 90 degrees; same seed same patterns, a different seed different ones; adding, removing or
+reordering transmitters leaves every other transmitter's pattern unchanged; changing `harmonics` or
+`peak_to_peak_db` keeps a transmitter's directions; per-transmitter overrides and `enabled: false`;
+`measured` reproduced exactly; with the section absent or disabled, every existing result bit for
+bit.
 
 **Not in this section.** Polarization as a vector (section 9, gap 5), a pattern that changes with
 time (an animal moving), and any dependence on distance.

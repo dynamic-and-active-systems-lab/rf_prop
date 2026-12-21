@@ -8,3 +8,7 @@ __pycache__/
 .pytest_cache/
 .venv/
 .DS_Store
+# Claude Code: personal settings and a batch's progress file
+.claude/settings.local.json
+.claude/batch-status.json
+.claude/batch-status.tmp

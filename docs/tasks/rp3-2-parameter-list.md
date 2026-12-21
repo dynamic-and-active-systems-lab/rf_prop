@@ -53,9 +53,10 @@ entry in `rf_prop/cli.py`'s command table, nothing else there). Everything else 
      an upper bound", "chosen 2026-12-06; under review, contract section 9 gap 8");
    - `suggested`: a value to start from where there is no default, with its source (the fitted
      fading values, for instance), and `suggested_range` where a fit gave one (w4-1's 95% ranges).
-2. Leave out the keys of contract section 15 (`transmitter_pattern`, `pattern_harmonics`): task
-   rp3-1 is adding them at the same time, and the coordinator adds their entries when both are
-   merged. Say in your report which entries the coordinator will need to add.
+2. Contract section 15's keys (the scenario section `transmitter_pattern` and a transmitter's
+   `pattern` block): if your branch contains task rp3-1's work (in the batch, `docs/tasks/rp3-batch.md`,
+   it does), include them like every other key. If it does not, leave them out and say in your
+   report which entries the coordinator will need to add.
 3. `tests/test_parameters.py`: every key the scenario and site loaders accept is in the list, and
    every entry in the list is a key they accept (walk the loaders' accepted keys; if the loader
    offers no way to list them, build the check from loading files that use each key, and say
@@ -80,4 +81,4 @@ contract should say about the list.
 
 ## Out of scope
 
-Changing any default, any loader or any model; the page itself (task rp3-3); section 15's keys.
+Changing any default, any loader or any model; the page itself (task rp3-3).
