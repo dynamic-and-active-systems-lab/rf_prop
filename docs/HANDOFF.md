@@ -124,9 +124,13 @@ on v0.4.0 as the draft model now.
 - **LINZ imagery:** the attribution page refused automated reading in rp1-3; Michael was asked to
   read it in a browser. He ran the first real download with his key on 2026-12-18; whether the
   imagery showed correctly was not yet confirmed.
-- Signal file schema 2, link speedups, a public `terrain` method that returns NaN for uncovered
-  points (rp1-3 calls `Dem._lookup`), and, later, a front end for setting up runs (Michael's idea,
-  not yet).
+- Signal file schema 2, link speedups, and a public `terrain` method that returns NaN for uncovered
+  points (rp1-3 calls `Dem._lookup`).
+- **The setup-and-run page** (Michael, 2026-12-21): briefs rp3-1 (transmitter pattern, contract
+  section 15), rp3-2 (parameter list) and rp3-3 (`rf-prop ui`). The direction term moved from
+  uavrt_sim to rf_prop the same day; uavrt_sim's coordinator was asked what its running task w5-3
+  should do, and whether section 15 needs changes, before rp3-1 starts. When rp3-1 and rp3-2 are
+  both merged, add section 15's keys to `parameters.py` and rp3-1's signatures to the contract test.
 
 ## Michael
 

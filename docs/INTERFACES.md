@@ -131,6 +131,9 @@ hold. Every module came from uavrt_sim's `models/`, `maps/`, `io/` and `viz/`.
 | `antenna.py` | uavrt_sim task w1-4 | done |
 | `cover.py` | coordinator | done |
 | `fading.py`, `Link.faded_power` | task rp1-1 | done (section 13) |
+| `transmitter_pattern.py`, `LinkResult.pattern_db` | task rp3-1 | brief written (section 15) |
+| `parameters.py` (every setting, its unit, default and where its value comes from) | task rp3-2, then the coordinator | brief written |
+| `ui/` (`rf-prop ui`: set up a scenario, run it, watch progress) | task rp3-3 | brief written |
 | `Link.received_power_batch`, shadowing covariance, `OutsideTerrainError` | task rp1-2; `workers` coordinator | done (section 14) |
 | `maps/`, `io/signal_files.py` | uavrt_sim task w2-1; the file layout is the coordinator's | done |
 | `viz/` | uavrt_sim task w2-3; `viz/basemap.py` task rp1-3 | done; needs `rf_prop[viz]` |
@@ -377,7 +380,7 @@ with made-up values for building a viewer before real ones exist.
 
 ## 8. Random numbers
 
-Every random draw comes from `rng.stream(seed, name)` with the scenario's seed. `fading.py` (section 13) draws from `shadowing` and `fast_fading`; `noise` is reserved for a
+Every random draw comes from `rng.stream(seed, name)` with the scenario's seed. `fading.py` (section 13) draws from `shadowing` and `fast_fading`, and `transmitter_pattern.py` (section 15) from `tx_pattern`; `noise` is reserved for a
 project's receiver noise. Projects built on rf_prop must not use these names for anything else:
 
 | Name | Used for |
@@ -385,6 +388,7 @@ project's receiver noise. Projects built on rf_prop must not use these names for
 | `noise` | Receiver noise samples |
 | `shadowing` | Slow, position-correlated variation |
 | `fast_fading` | Rician fading |
+| `tx_pattern` | Each transmitter's direction pattern (section 15) |
 
 A project adds its own names in its own contract. A stream is shared by all transmitters;
 components that need one draw per transmitter take them in the scenario's transmitter order.
@@ -661,3 +665,108 @@ reports the installed package's version.
 **Releases.** The tag for a release goes on a commit whose `pyproject.toml` version matches it;
 `CHANGELOG.md` lists, for every release, what changed and whether any result changed for the same
 inputs.
+
+## 15. Transmitter pattern
+
+Decided 2026-12-21 by Michael and the coordinator. A transmitter near the ground is not isotropic:
+rock, roots, an animal's body and the lie of its whip make it stronger in some directions than
+others. Cumbria tag B was heard about 10 dB more strongly from the north than from the south at 60
+to 83 degrees elevation, and task rp2-1 found that a two-harmonic fit to it on two flights predicted
+the third (59 to 83% of the variance). The pattern is fixed while the transmitter stays put and
+differs for every placement, so it is drawn at random per transmitter, like fading. The module is
+task rp3-1's.
+
+**What it adds.** One more loss, `pattern_db`, a function of the direction from the transmitter to
+the platform, added to the link loss after the blend with shadowing and fading (section 3):
+
+```
+pattern_db = - w(e) * sum over m = 1..M of  a_m * cos(m * (az - phi_m))
+```
+
+`az` is the azimuth from the transmitter to the platform (degrees clockwise from true north), `e`
+the platform's elevation seen from the transmitter (above the horizontal), `M` the number of
+harmonics, `a_m` (dB, at least 0) and `phi_m` (degrees) each harmonic's amplitude and the direction
+of its strongest signal. It has no constant term, so its average over azimuth is 0 dB and the
+transmitter's EIRP keeps its meaning as the azimuth average.
+
+**Smoothness.** A sum of at most four harmonics varies at most four cycles per turn, and its
+steepest change is at most `sum m * a_m` dB per radian. The limit is physical: a radiator of
+radius `a` has a pattern with about `k a = 2 pi a / wavelength` significant harmonics (Harrington
+1960); the whip and what sits within about a meter of it, at 1.7 to 2 m wavelengths, support two to
+four. Larger structures are terrain, which the median model already handles.
+
+**Elevation weight.** Azimuth is undefined straight overhead, so the term must fade out there to
+stay continuous. `w(e)` is 1 for `e` inside the band `[elevation_low_deg, elevation_high_deg]`
+and falls to 0 outside it over `taper_deg`, as `cos^2` of the angle into the taper scaled to 90
+degrees at its end. Defaults: band 0 to 80 degrees, taper 10 degrees, so the term is full up to
+80 degrees and gone at 90. `elevation_high_deg + taper_deg` may not exceed 90. Below the band
+(a platform below the transmitter) it tapers the same way. Which elevations the term really acts at
+is not known: tag B shows it at steep angles; the Cumbria surveys show little at shallow ones.
+That is why the band is a setting.
+
+**Scenario keys.** A scenario-level section, read by `transmitter_pattern.py`:
+
+```yaml
+transmitter_pattern:
+  enabled: true            # default false; no section means no pattern
+  peak_to_peak_db: 10      # required when enabled: each drawn pattern's range over azimuth, w = 1
+  harmonics: 2             # optional, 1 to 4, default 2
+  elevation_low_deg: 0     # optional
+  elevation_high_deg: 80   # optional
+  taper_deg: 10            # optional
+```
+
+A transmitter may set its own pattern, which replaces the drawn one (to reproduce a measured tag):
+
+```yaml
+transmitters:
+  - id: B
+    pattern_harmonics:     # list of {order, amplitude_db, strongest_azimuth_deg}
+      - {order: 1, amplitude_db: 5.0, strongest_azimuth_deg: 16}
+```
+
+A transmitter's own pattern is used only when the section is enabled, so one switch turns all
+patterns off. Unknown keys are rejected, as elsewhere. No value is fitted: the peak-to-peak size is
+for the user or project to set or sweep (tag B: about 10 dB at steep angles; one tag).
+
+**Random draw.** Stream `tx_pattern` (section 8), at scenario build time, in transmitter order,
+with a fixed number of draws per transmitter whatever `harmonics` is: four complex coefficients
+`c_m = x_m + j y_m` with `x_m, y_m` standard normal. The first `M` give `a_m` proportional to `|c_m|`
+and `phi_m = arg(c_m)` (as a compass direction, degrees), and all `a_m` are then scaled by one factor
+so the pattern's range over azimuth (with `w = 1`, computed on a 0.25-degree grid) equals
+`peak_to_peak_db`. So every drawn pattern has exactly the set size, the split between harmonics and
+their directions are random, and adding a transmitter at the end changes nobody else's pattern. A
+transmitter with its own `pattern_harmonics` still takes its draws, so the others are unchanged.
+
+**Interface** (task rp3-1):
+
+```python
+transmitter_pattern.TransmitterPattern(scenario: ScenarioSpec)
+    .enabled -> bool
+    .harmonics(transmitter_id: str) -> list[tuple[int, float, float]]   # (order, amplitude_db, strongest_azimuth_deg)
+    .pattern_db(transmitter_id: str, azimuth_deg, elevation_deg) -> np.ndarray
+```
+
+`Link.faded_power` fills a new `LinkResult` field `pattern_db` (0.0 when not enabled), and
+`LinkResult.faded_power_dbm` becomes `received_power_dbm - shadowing_db - fading_db - pattern_db`.
+`received_power_dbm` stays the median, so `received_power`, the batch and every existing output are
+unchanged. The batch gets the same field when it is asked for faded power (task rp3-1 says how, in
+its report, if the batch has no such option yet).
+
+**Maps.** Volumes and sections keep drawing the median. Task rp3-3 adds an option to include the
+smooth random terms, shadowing and the transmitter pattern, never fast fading (it varies over a
+meter, far below any map's spacing); such a file says so in its attribute `random_terms` (a list
+of names; absent or empty means the median).
+
+**What the task must check:** the formula against a hand computation; zero mean over azimuth;
+exact peak-to-peak for drawn patterns; the slope bound; continuity and the taper at the band edges
+and at 90 degrees; same seed same patterns, a different seed different ones, a transmitter added at
+the end leaves the others unchanged, `harmonics` changes no other transmitter's directions;
+`pattern_harmonics` reproduced exactly; with the section absent or disabled, every existing result
+bit for bit.
+
+**Not in this section.** Polarization as a vector (section 9, gap 5), a pattern that changes with
+time (an animal moving), and any dependence on distance.
+
+**Reference.** R. F. Harrington, "Effect of antenna size on gain, bandwidth, and efficiency,"
+Journal of Research of the National Bureau of Standards 64D(1), 1960.
