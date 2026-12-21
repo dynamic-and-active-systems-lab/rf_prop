@@ -174,6 +174,8 @@ class TransmitterSpec:
       sight, applied in full; 0 to ignore.
     cover: vegetation over the transmitter, for the loss at the transmitter (INTERFACES section
       6, rule 9); None in the open. clutter is an older field that no model reads; use cover.
+    pattern: the transmitter's own `pattern` block (docs/INTERFACES.md section 15), kept as given
+      and checked by transmitter_pattern.TransmitterPattern; None when the transmitter has none.
     """
 
     id: str
@@ -185,6 +187,7 @@ class TransmitterSpec:
     polarization_loss_max_db: float = 0.0
     clutter: ClutterSpec | None = None
     cover: CoverSpec | None = None
+    pattern: dict | None = None
 
 
 @dataclass(frozen=True)
@@ -234,6 +237,9 @@ class ScenarioSpec:
     receiver: ReceiverSpec
     propagation: PropagationSpec
     fading: dict = field(default_factory=dict)
+    # The `transmitter_pattern` section (docs/INTERFACES.md section 15), kept as given and checked
+    # by transmitter_pattern.TransmitterPattern, as `fading` is by fading.FadingField.
+    transmitter_pattern: dict = field(default_factory=dict)
 
 
 # --- helpers ------------------------------------------------------------------------------------
@@ -415,7 +421,7 @@ def _transmitter(t: dict, where: str) -> TransmitterSpec:
         t,
         where,
         ("id", "lat_deg", "lon_deg", "height_agl_m", "frequency_hz", "eirp_dbm"),
-        ("polarization", "polarization_loss_max_db", "clutter", "cover"),
+        ("polarization", "polarization_loss_max_db", "clutter", "cover", "pattern"),
     )
     pol = t.get("polarization", "vertical")
     if pol not in ("vertical", "horizontal"):
@@ -433,7 +439,17 @@ def _transmitter(t: dict, where: str) -> TransmitterSpec:
         polarization_loss_max_db=_num(t, "polarization_loss_max_db", where) if "polarization_loss_max_db" in t else 0.0,
         clutter=_clutter(t.get("clutter"), f"{where}.clutter"),
         cover=_cover(t.get("cover"), f"{where}.cover"),
+        pattern=_pattern_block(t.get("pattern"), f"{where}.pattern"),
     )
+
+
+def _pattern_block(d: Any, where: str) -> dict | None:
+    """A transmitter's `pattern` block, kept as given; transmitter_pattern.py checks its contents."""
+    if d is None:
+        return None
+    if not isinstance(d, dict):
+        raise ScenarioError(f"{where}: expected a mapping, got {type(d).__name__}")
+    return dict(d)
 
 
 def _cover(d: Any, where: str) -> CoverSpec | None:
@@ -459,7 +475,7 @@ def scenario_from_dict(d: dict, path: str | Path) -> ScenarioSpec:
     paths are taken from its folder, and error messages name it."""
     path = Path(path).resolve()
     w = str(path)
-    d = _take(d, w, ("name", "seed", "site", "transmitters", "receiver"), ("propagation", "fading"))
+    d = _take(d, w, ("name", "seed", "site", "transmitters", "receiver"), ("propagation", "fading", "transmitter_pattern"))
     seed = d["seed"]
     if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
         raise ScenarioError(f"{w}.seed: must be a non-negative integer")
@@ -519,6 +535,7 @@ def scenario_from_dict(d: dict, path: str | Path) -> ScenarioSpec:
         receiver=receiver,
         propagation=prop,
         fading=dict(d.get("fading") or {}),
+        transmitter_pattern=dict(d.get("transmitter_pattern") or {}),
     )
 
 
