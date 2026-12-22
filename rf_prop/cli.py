@@ -16,6 +16,7 @@ COMMANDS = {
     "volume": ("rf_prop.maps.cli", None, "compute a signal volume for a scenario"),
     "section": ("rf_prop.maps.cli", None, "compute a signal cross-section along a line"),
     "export": ("rf_prop.maps.cli", None, "write GeoTIFF and KMZ slices of a volume"),
+    "params": ("rf_prop.parameters", None, "list every setting, its unit, default and where its value comes from"),
     "view": ("rf_prop.viz.cli", "viz", "build the offline browser viewer for a volume"),
     "figures": ("rf_prop.viz.cli", "viz", "draw paper figures from a volume or section"),
 }
