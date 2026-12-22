@@ -12,6 +12,10 @@ transmitters:
     eirp_dbm: -20
     polarization: vertical
     polarization_loss_max_db: 10
+    pattern:                      # section 15; overrides transmitter_pattern below for this transmitter
+      enabled: true
+      peak_to_peak_db: 10
+      # measured: [{order: 1, amplitude_db: 5.0, strongest_azimuth_deg: 16}]   # replaces the drawn pattern
 receiver:
   type: hf_plus
   noise_floor_dbm_per_hz: -160
@@ -32,3 +36,10 @@ fading:                           # section 13; the values are placeholders, not
   k_factor_db: 6
   shadowing_sigma_db: 5
   shadowing_corr_distance_m: 20
+transmitter_pattern:              # section 15; the values are placeholders, not fitted
+  enabled: false
+  peak_to_peak_db: 10
+  harmonics: 2
+  elevation_low_deg: 0
+  elevation_high_deg: 80
+  taper_deg: 10

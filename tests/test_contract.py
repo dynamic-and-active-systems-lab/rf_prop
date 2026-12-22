@@ -97,16 +97,17 @@ def test_spec_fields():
         return list(cls.__dataclass_fields__)
 
     assert fields(scenario.TransmitterSpec) == ["id", "position", "height_agl_m", "frequency_hz", "eirp_dbm",
-                                                "polarization", "polarization_loss_max_db", "clutter", "cover"]
+                                                "polarization", "polarization_loss_max_db", "clutter", "cover", "pattern"]
     assert fields(scenario.CoverSpec) == ["canopy_height_m", "extent_m", "specific_attenuation_db_per_m", "max_attenuation_db"]
     assert fields(scenario.AntennaSpec) == ["pattern", "mount", "height_below_platform_m"]
     assert fields(scenario.ReceiverSpec) == ["type", "noise_floor_dbm_per_hz", "cable_loss_db", "antenna"]
-    assert fields(scenario.ScenarioSpec) == ["name", "path", "seed", "site", "transmitters", "receiver", "propagation", "fading"]
+    assert fields(scenario.ScenarioSpec) == ["name", "path", "seed", "site", "transmitters", "receiver", "propagation", "fading",
+                                                 "transmitter_pattern"]
     lr = fields(link.LinkResult)
     for name in ("received_power_dbm", "ground_distance_m", "slant_range_m", "elevation_at_rx_deg", "azimuth_rx_to_tx_deg",
                  "tx_ground_amsl_m", "rx_height_above_tx_ground_m", "rx_gain_direct_dbi", "near_loss_db", "far_loss_db",
                  "blend_weight", "blended_loss_db", "polarization_loss_db", "cable_loss_db", "tx_cover_loss_db",
-                 "shadowing_db", "fading_db"):
+                 "shadowing_db", "fading_db", "pattern_db"):
         assert name in lr, name
 
 
@@ -119,6 +120,16 @@ def test_fading_api():
         "self", "transmitter_id", "lat_deg", "lon_deg", "amsl_m"]
     assert list(inspect.signature(link.Link.faded_power).parameters) == ["self", "transmitter", "platform", "attitude"]
     assert isinstance(inspect.getattr_static(link.LinkResult, "faded_power_dbm"), property)
+
+
+def test_transmitter_pattern_api():
+    """Section 15: the transmitter pattern."""
+    from rf_prop import transmitter_pattern
+    assert list(inspect.signature(transmitter_pattern.TransmitterPattern).parameters) == ["scenario"]
+    assert isinstance(inspect.getattr_static(transmitter_pattern.TransmitterPattern, "enabled"), property)
+    assert list(inspect.signature(transmitter_pattern.TransmitterPattern.harmonics).parameters) == ["self", "transmitter_id"]
+    assert list(inspect.signature(transmitter_pattern.TransmitterPattern.pattern_db).parameters) == [
+        "self", "transmitter_id", "azimuth_deg", "elevation_deg"]
 
 
 def test_batch_api():

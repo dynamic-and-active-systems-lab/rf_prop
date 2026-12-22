@@ -105,11 +105,15 @@ class LinkResult:
     # positive dB losses. Filled by Link.faded_power; 0.0 from received_power or with fading off.
     shadowing_db: float = 0.0
     fading_db: float = 0.0
+    # The transmitter pattern toward the receiving antenna (docs/INTERFACES.md section 15), a positive
+    # dB loss. Filled by Link.faded_power; 0.0 from received_power or with the pattern off.
+    pattern_db: float = 0.0
 
     @property
     def faded_power_dbm(self) -> float:
-        """The received power with shadowing and fast fading: received_power_dbm stays the median."""
-        return self.received_power_dbm - self.shadowing_db - self.fading_db
+        """The received power with shadowing, fast fading and the transmitter pattern: received_power_dbm
+        stays the median."""
+        return self.received_power_dbm - self.shadowing_db - self.fading_db - self.pattern_db
 
 
 @dataclass
@@ -314,13 +318,21 @@ class Link:
         )
 
     def faded_power(self, transmitter: TransmitterSpec, platform: GeoPoint, attitude: Attitude) -> LinkResult:
-        """received_power, plus shadowing and fast fading at the platform's reported position.
+        """received_power, plus shadowing and fast fading at the platform's reported position and
+        the transmitter pattern toward the receiving antenna.
 
-        received_power_dbm stays the median; shadowing_db and fading_db are filled (0.0 when the
-        scenario's fading is not enabled) and faded_power_dbm combines them (docs/INTERFACES.md
-        section 13). The fields are built from the scenario's seed on the first call.
+        received_power_dbm stays the median; shadowing_db, fading_db and pattern_db are filled (0.0
+        when the scenario's fading, or the pattern for this transmitter, is off) and faded_power_dbm
+        combines them (docs/INTERFACES.md sections 13 and 15). The fields and patterns are built from
+        the scenario's seed on the first call.
+
+        The pattern's direction is the receiver's line of sight turned around: azimuth
+        azimuth_rx_to_tx_deg + 180 (mod 360) and elevation -elevation_at_rx_deg, the platform's
+        elevation above the transmitter's horizon. That treats the two points' local verticals as
+        parallel; they differ by the ground distance over the earth's radius, 0.0045 degrees at 500 m.
         """
         from .fading import FadingField  # imported here so link.py's other lines stay as they were
+        from .transmitter_pattern import TransmitterPattern
 
         result = self.received_power(transmitter, platform, attitude)
         fields = self.__dict__.get("_fading_field")
@@ -330,6 +342,13 @@ class Link:
             tid = transmitter.id
             result.shadowing_db = float(fields.shadowing_db(tid, platform.lat_deg, platform.lon_deg))
             result.fading_db = float(fields.fast_fading_db(tid, platform.lat_deg, platform.lon_deg, platform.amsl_m))
+        patterns = self.__dict__.get("_tx_pattern")
+        if patterns is None:
+            patterns = self._tx_pattern = TransmitterPattern(self.scenario)
+        if patterns.enabled:
+            az_tx_deg = (result.azimuth_rx_to_tx_deg + 180.0) % 360.0
+            el_tx_deg = -result.elevation_at_rx_deg
+            result.pattern_db = float(patterns.pattern_db(transmitter.id, az_tx_deg, el_tx_deg))
         return result
 
     def received_power_batch(
